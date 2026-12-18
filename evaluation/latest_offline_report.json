@@ -1,0 +1,40 @@
+{
+  "cases": [
+    {
+      "case": "normal",
+      "pass": true
+    },
+    {
+      "case": "urgent",
+      "pass": true
+    },
+    {
+      "case": "flexible",
+      "pass": true
+    },
+    {
+      "case": "stock",
+      "pass": true
+    },
+    {
+      "case": "budget",
+      "pass": true
+    },
+    {
+      "case": "capacity",
+      "pass": true
+    },
+    {
+      "case": "unknown",
+      "pass": true
+    },
+    {
+      "case": "other_sku",
+      "pass": true
+    }
+  ],
+  "business_pass": "8/8",
+  "retrieval_hit_at_2": "4/4",
+  "median_ms": 2.33,
+  "note": "Synthetic smoke benchmark; not LLM accuracy or production SLA."
+}

@@ -1,0 +1,8 @@
+sku,supplier,unit_cents,lead_days,capacity,approved
+V001,Atlas Demo,11000,5,1000,1
+V001,Boreal Demo,10500,10,1000,1
+V001,Cedar Demo,12000,3,400,1
+V001,Unverified Demo,8000,2,1000,0
+P001,Atlas Demo,45000,4,100,1
+S001,Cedar Demo,8000,2,300,1
+D001,Boreal Demo,22000,8,200,1

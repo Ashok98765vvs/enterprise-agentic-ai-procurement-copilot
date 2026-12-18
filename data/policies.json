@@ -1,0 +1,6 @@
+[
+ {"id":"PROC-01","title":"Supplier eligibility","text":"Procurement purchase recommendations must use approved suppliers only. Verify supplier approval, stock capacity and delivery deadline."},
+ {"id":"PROC-02","title":"Budget and approval","text":"All procurement purchase recommendations require human buyer approval before any order. Total purchase cost must not exceed the request budget. No automatic purchase orders."},
+ {"id":"PROC-03","title":"Inventory first","text":"Procurement teams must use available inventory before purchasing additional units. Only the shortage should be purchased."},
+ {"id":"SEC-01","title":"Data access","text":"Employees may view only authorized procurement records. Approval decisions must be recorded in the audit log."}
+]

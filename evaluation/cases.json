@@ -1,0 +1,10 @@
+[
+ {"id":"normal","request":{"sku":"V001","quantity":500,"budget_cents":2500000,"deadline_days":7},"status":"pending_approval","supplier":"Atlas Demo","cost":1980000},
+ {"id":"urgent","request":{"sku":"V001","quantity":500,"budget_cents":2500000,"deadline_days":3},"status":"pending_approval","supplier":"Cedar Demo","cost":2160000},
+ {"id":"flexible","request":{"sku":"V001","quantity":500,"budget_cents":2500000,"deadline_days":10},"status":"pending_approval","supplier":"Boreal Demo","cost":1890000},
+ {"id":"stock","request":{"sku":"V001","quantity":100,"budget_cents":0,"deadline_days":1},"status":"no_purchase"},
+ {"id":"budget","request":{"sku":"V001","quantity":500,"budget_cents":100,"deadline_days":7},"status":"blocked"},
+ {"id":"capacity","request":{"sku":"V001","quantity":5000,"budget_cents":100000000,"deadline_days":7},"status":"blocked"},
+ {"id":"unknown","request":{"sku":"Z999","quantity":5,"budget_cents":500000,"deadline_days":7},"status":"blocked"},
+ {"id":"other_sku","request":{"sku":"S001","quantity":200,"budget_cents":1000000,"deadline_days":3},"status":"pending_approval","supplier":"Cedar Demo","cost":400000}
+]
