@@ -100,3 +100,69 @@ def test_closed_on_tool_error(client,monkeypatch):
 def test_nonpending_approval(client):
     d=make(client,quantity=100)
     assert client.post("/api/requests/"+d["id"]+"/decision",headers=B,json={"action":"approve","reason":"review"}).status_code==409
+
+def test_ollama_interpret_mock(client,monkeypatch):
+    monkeypatch.setenv("MODEL_MODE","ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL","http://host.docker.internal:11434")
+    monkeypatch.setenv("OLLAMA_MODEL","qwen2.5:3b")
+    import httpx
+    def post(url,**kw):
+        assert url=="http://host.docker.internal:11434/api/chat"
+        assert kw["json"]["model"]=="qwen2.5:3b"
+        assert kw["json"]["stream"] is False
+        assert "budget_usd" in kw["json"]["format"]["properties"]
+        return httpx.Response(200,request=httpx.Request("POST",url),json={"message":{"content":'```json\n{"sku":"V001","quantity":500,"budget_usd":25000,"deadline_days":7}\n```'}})
+    monkeypatch.setattr(httpx,"post",post)
+    h=client.get("/health").json()
+    assert h["mode"]=="ollama" and h["active_model"]=="qwen2.5:3b"
+    r=client.post("/api/interpret",headers=E,json={"text":"We need 500 industrial valves within 7 days. Budget $25,000."})
+    assert r.status_code==200
+    d=r.json()
+    assert d["draft"]==BASE and d["active_model"]=="qwen2.5:3b"
+    assert d["fallback_used"] is False and isinstance(d["latency_ms"],(int,float))
+
+def test_ollama_interpret_fallback_on_error(client,monkeypatch):
+    monkeypatch.setenv("MODEL_MODE","ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL","http://host.docker.internal:11434")
+    monkeypatch.setenv("OLLAMA_MODEL","qwen2.5:3b")
+    import httpx
+    def fail(url,**kw): raise httpx.ConnectError("down")
+    monkeypatch.setattr(httpx,"post",fail)
+    r=client.post("/api/interpret",headers=E,json={"text":"We need 500 industrial valves within 7 days. Budget $25,000."})
+    assert r.status_code==200
+    d=r.json()
+    assert d["draft"]==BASE and d["fallback_used"] is True
+    assert d["active_model"]=="offline-regex-parser" and d["fallback_reason"]
+
+def test_ollama_interpret_fallback_on_bad_schema(client,monkeypatch):
+    monkeypatch.setenv("MODEL_MODE","ollama")
+    monkeypatch.setenv("OLLAMA_MODEL","qwen2.5:3b")
+    import httpx
+    def bad(url,**kw):
+        return httpx.Response(200,request=httpx.Request("POST",url),json={"message":{"content":'{"sku":"BAD","quantity":-5,"budget_cents":10,"deadline_days":2}'}})
+    monkeypatch.setattr(httpx,"post",bad)
+    r=client.post("/api/interpret",headers=E,json={"text":"We need 500 industrial valves within 7 days. Budget $25,000."})
+    assert r.status_code==200
+    d=r.json()
+    assert d["draft"]==BASE and d["fallback_used"] is True
+
+def test_ollama_policy_mock_and_fallback(client,monkeypatch):
+    monkeypatch.setenv("MODEL_MODE","ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL","http://host.docker.internal:11434")
+    monkeypatch.setenv("OLLAMA_MODEL","qwen2.5:3b")
+    import httpx
+    calls=[]
+    def post(url,**kw):
+        calls.append(url)
+        return httpx.Response(200,request=httpx.Request("POST",url),json={"message":{"content":"Use approved suppliers only [PROC-01] with buyer approval [PROC-02]."}})
+    monkeypatch.setattr(httpx,"post",post)
+    r=client.post("/api/policy",headers=E,json={"text":"supplier eligibility"}).json()
+    assert r["active_model"]=="qwen2.5:3b" and r["fallback_used"] is False
+    assert "[PROC-01]" in r["unverified_ai_summary"]
+    assert client.post("/api/policy",headers=E,json={"text":"zzzzxyz"}).json()["sources"]==[]
+    assert len(calls)==1  # no LLM call when no sources match
+    def fail(url,**kw): raise httpx.ConnectError("down")
+    monkeypatch.setattr(httpx,"post",fail)
+    fb=client.post("/api/policy",headers=E,json={"text":"supplier eligibility"}).json()
+    assert fb["unverified_ai_summary"] is None and fb["fallback_used"] is True
+    assert fb["active_model"]=="extractive-offline" and "warning" in fb

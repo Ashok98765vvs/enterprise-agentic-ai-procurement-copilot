@@ -5,7 +5,11 @@
 ## What it does
 An employee enters a request, reviews the extracted fields, submits it, and gets a traceable recommendation. LangGraph coordinates specialist workflow nodes, LangChain Core exposes SQL tools, FastAPI validates requests, SQLite stores inventory, supplier offers, decisions and audit events. Sparse-vector retrieval provides synthetic policy citations. A buyer can approve or reject a recommendation, but no purchase order is ever sent.
 
-Default mode is deterministic/offline (no API key or AI usage charges). Optional Microsoft Foundry / Azure OpenAI chat completions draft structured intent and a policy summary; neither can execute purchases or override validation. This is a controlled agentic workflow, not a swarm of autonomous LLMs. Offline retrieval is token-based cosine ranking and extractive answers, not neural embeddings.
+Default mode is deterministic/offline (no API key or AI usage charges). Two optional model modes draft structured intent and an unverified policy summary; neither can execute purchases or override validation:
+- **Local Ollama (`MODEL_MODE=ollama`)**: calls a locally running Ollama server (`/api/chat`, tested with `qwen2.5:3b`, `stream: false`, `temperature: 0`, structured JSON schema via `format`). The model extracts `budget_usd` into an internal `_OllamaDraft` schema and Python `Decimal` deterministically converts dollars to exact integer `budget_cents` before Pydantic `Request` validation. On connection errors, timeouts, or invalid output, request extraction falls back to the offline regex parser and policy lookup falls back to extractive excerpts.
+- **Microsoft Foundry / Azure OpenAI (`MODEL_MODE=azure`)**: mock-tested chat completions adapter (not live-tested).
+
+This is a controlled agentic workflow, not a swarm of autonomous LLMs. Offline retrieval is token-based cosine ranking and extractive answers, not neural embeddings. The frontend displays live **Active model**, **Inference latency**, and **Fallback status** badges populated from `/health`, `/api/interpret`, and `/api/policy`.
 
 ## Quick start on macOS (Intel or Apple Silicon)
 
@@ -32,6 +36,27 @@ Default mode is deterministic/offline (no API key or AI usage charges). Optional
 7. Stop server with Ctrl+C. Restart with `source .venv/bin/activate` then the uvicorn command. Database persists in runtime/copilot.db. To reset **demo data only**, stop the server and remove that file. Do not reset an actual production database.
 
 First-time dependency installation requires internet. After install, offline mode uses no external service. If port 8000 is occupied, use `--port 8001` and open that port instead. If dependencies fail, verify Python version/architecture and availability of package downloads.
+
+## Local Ollama mode (no paid APIs)
+Tested on macOS with Ollama `0.40.14` and the local `qwen2.5:3b` model (`1.9 GB`, `Q4_K_M`):
+```bash
+ollama list                         # confirm qwen2.5:3b is installed locally
+curl http://127.0.0.1:11434/api/tags # verify Ollama API is running
+```
+Run the upgraded Docker container alongside an existing offline container on port `8000` (using `host.docker.internal:11434` to reach Ollama on the macOS host and a separate SQLite volume to avoid lock contention):
+```bash
+docker build -t procurement-copilot:ollama .
+docker volume create procurement-demo-ollama
+docker run -d --name procurement-copilot-ollama --restart unless-stopped \
+  -p 127.0.0.1:8001:8000 -v procurement-demo-ollama:/app/runtime \
+  -e MODEL_MODE=ollama \
+  -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
+  -e OLLAMA_MODEL=qwen2.5:3b \
+  procurement-copilot:ollama
+```
+Open **http://127.0.0.1:8001**. If Ollama stops or returns invalid JSON/schema output, the UI automatically flags **Fallback: ACTIVE** and uses the deterministic offline parser or extractive policy excerpts. Inventory, supplier eligibility, integer-cent cost calculation, policy gate validation, and human approval never call the LLM.
+
+To run natively without Docker, set `OLLAMA_BASE_URL=http://127.0.0.1:11434` instead of `host.docker.internal`.
 
 ## API walkthrough
 ```bash
@@ -69,10 +94,10 @@ LangGraph executes a bounded directed graph; each node has a focused role and pa
 - app/graph.py: orchestration, LangChain tools, conditional branches, deterministic business checks
 - app/db.py: parameterized SQL, seed data, persistence and transactional state transitions
 - app/rag.py: sparse vectors, similarity rank, retrieved excerpts and policy citations
-- app/llm.py: offline parser, optional Azure adapter and unverified draft summary
+- app/llm.py: offline parser, local Ollama `/api/chat` adapter (`_OllamaDraft` + `Decimal` cents conversion + fallback telemetry), optional Azure adapter, and unverified draft summaries
 - app/main.py: endpoints, role checks, audit access and timing logs
 - app/models.py: strict Pydantic request schema
-- app/static/index.html: interactive frontend, no JavaScript dependencies
+- app/static/index.html: interactive frontend with model, latency, and fallback telemetry badges; no JavaScript dependencies
 - data/: synthetic CSV and JSON files
 - tests/: API, graph, policy, security and provider mock tests
 - evaluation/: labeled scenarios, retrieval tests, recorded offline run

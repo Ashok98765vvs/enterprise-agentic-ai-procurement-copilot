@@ -3,7 +3,35 @@
 ## Stage 1: local baseline
 Follow README. Verify tests and evaluation. A local successful recommendation does not prove production readiness. Check source IDs, decision access, invalid inputs and blocked paths.
 
-## Stage 2: optional Microsoft Foundry integration (not live-tested)
+## Stage 2A: local Ollama integration (live-tested on macOS with `qwen2.5:3b`)
+1. Confirm Ollama is running on the macOS host and inspect installed models without downloading unneeded weights:
+   ```bash
+   ollama list
+   curl -sS http://127.0.0.1:11434/api/tags
+   ```
+2. Build a dedicated image tag (`procurement-copilot:ollama`) so an existing offline container on `127.0.0.1:8000` can keep running uninterrupted.
+3. Clone existing SQLite demo data (optional) into a separate persistent volume (`procurement-demo-ollama`) to preserve history without two containers sharing one SQLite file:
+   ```bash
+   docker volume create procurement-demo-ollama
+   docker run --rm -v procurement-demo:/src:ro -v procurement-demo-ollama:/dst alpine sh -c "cp -a /src/. /dst/"
+   ```
+4. Start the Ollama-connected container bound strictly to loopback `127.0.0.1:8001`:
+   ```bash
+   docker run -d --name procurement-copilot-ollama --restart unless-stopped \
+     -p 127.0.0.1:8001:8000 -v procurement-demo-ollama:/app/runtime \
+     -e MODEL_MODE=ollama \
+     -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
+     -e OLLAMA_MODEL=qwen2.5:3b \
+     procurement-copilot:ollama
+   ```
+   - `host.docker.internal` routes from the Docker Desktop container to Ollama on the macOS host. (On native Linux Docker Engine, add `--add-host=host.docker.internal:host-gateway` and ensure Ollama listens on the bridge interface.)
+   - **Configuration variables:** `MODEL_MODE=ollama`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS` (default `60`).
+   - **Extraction safety:** The LLM extracts `budget_usd` into `_OllamaDraft` (using Ollama's JSON schema `format` parameter and `temperature: 0`). Python `Decimal` deterministically converts USD to exact integer `budget_cents`, then Pydantic `Request` validates the result. Live testing caught `qwen2.5:3b` dropping a zero when asked to multiply `$25,000` by 100 directly; offloading arithmetic to Python eliminated that defect.
+   - **Fallback behavior:** On connection errors, timeouts, or schema failures, `/api/interpret` falls back to `offline_parse` (`fallback_used: true`, `active_model: "offline-regex-parser"`) and `/api/policy` falls back to extractive excerpts (`active_model: "extractive-offline"`, `warning`). Zero-source policy queries skip Ollama altogether.
+   - **Frontend telemetry:** `index.html` fetches `/health` on load and displays active model, inference latency (ms), and fallback status badges.
+   - **Data & privacy:** All prompts and synthetic policy excerpts stay on the local machine; no paid APIs or external inference endpoints are used.
+
+## Stage 2B: optional Microsoft Foundry integration (not live-tested)
 Official docs: https://learn.microsoft.com/en-us/azure/ai-foundry/foundry-models/how-to/use-chat-completions
 1. Use an Azure subscription that you control. Create a Foundry/Azure OpenAI resource and deploy a chat model that supports the v1 chat completions API. Choose your region/account based on actual availability.
 2. In the resource, copy the Azure OpenAI endpoint, API key, and the exact model deployment name. Do not share them in chat or commit them.

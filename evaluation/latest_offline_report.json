@@ -35,6 +35,6 @@
   ],
   "business_pass": "8/8",
   "retrieval_hit_at_2": "4/4",
-  "median_ms": 2.33,
+  "median_ms": 0.91,
   "note": "Synthetic smoke benchmark; not LLM accuracy or production SLA."
 }

@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from app import db
 from app.models import Request, TextRequest, Decision
 from app.graph import run
-from app.llm import interpret, grounded_draft
+from app.llm import interpret_with_meta, grounded_draft_with_meta, model_info
 from app.rag import policy_answer
 
 logging.basicConfig(level=logging.INFO)
@@ -44,15 +44,24 @@ def buyer(role=Depends(actor)):
 def health():
     with db.connect() as c:
         c.execute("SELECT 1 FROM inventory LIMIT 1")
-    return {"status":"ok","mode":os.getenv("MODEL_MODE","offline")}
+    return {"status": "ok", **model_info()}
 
 @app.post("/api/interpret")
-def parse(body:TextRequest, role=Depends(actor)):
+def parse(body: TextRequest, role=Depends(actor)):
     try:
-        return {"draft":interpret(body.text).model_dump(),"review_required":True}
+        result = interpret_with_meta(body.text)
+        return {
+            "draft": result["draft"].model_dump(),
+            "review_required": True,
+            "mode": result["mode"],
+            "active_model": result["active_model"],
+            "latency_ms": result["latency_ms"],
+            "fallback_used": result["fallback_used"],
+            "fallback_reason": result["fallback_reason"],
+        }
     except Exception:
         log.warning("Interpretation failed (input or provider)")
-        raise HTTPException(422,"Unable to interpret request. Enter explicit fields in the form.")
+        raise HTTPException(422, "Unable to interpret request. Enter explicit fields in the form.")
 
 @app.post("/api/requests",status_code=201)
 def create(body:Request,role=Depends(actor)):
@@ -81,13 +90,17 @@ def decision(rid:str,body:Decision,role=Depends(buyer)):
     return result
 
 @app.post("/api/policy")
-def policy(body:TextRequest,role=Depends(actor)):
-    result=policy_answer(body.text)
-    try:
-        result["unverified_ai_summary"]=grounded_draft(body.text,result["sources"])
-    except Exception:
-        result["unverified_ai_summary"]=None
-        result["warning"]="Model unavailable; showing retrieved source excerpts only."
+def policy(body: TextRequest, role=Depends(actor)):
+    result = policy_answer(body.text)
+    draft = grounded_draft_with_meta(body.text, result["sources"])
+    result["unverified_ai_summary"] = draft["summary"]
+    result["model_mode"] = draft["mode"]
+    result["active_model"] = draft["active_model"]
+    result["latency_ms"] = draft["latency_ms"]
+    result["fallback_used"] = draft["fallback_used"]
+    result["fallback_reason"] = draft["fallback_reason"]
+    if draft["warning"]:
+        result["warning"] = draft["warning"]
     return result
 
 @app.get("/")
