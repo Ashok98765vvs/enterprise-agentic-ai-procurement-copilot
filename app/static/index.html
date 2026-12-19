@@ -1,8 +1,240 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Procurement Copilot</title><style>
-*{box-sizing:border-box}body{margin:0;font:15px system-ui;color:#162b33;background:#f3f6f5}header{background:#113e40;color:white;padding:20px 5vw;display:flex;justify-content:space-between;align-items:center}header strong{font-size:22px}header span{font-size:12px;color:#c2ded8}main{max-width:1150px;margin:28px auto;padding:0 20px}h1{font-size:30px;letter-spacing:-1px;margin:0 0 6px}h2{font-size:17px;margin:0 0 16px}p{line-height:1.5;color:#53656b}.layout{display:grid;grid-template-columns:1fr 1.15fr;gap:18px}.card{background:white;border:1px solid #dce5e1;border-radius:13px;padding:22px;margin-bottom:16px}label{display:block;font-size:12px;font-weight:700;color:#435d60;margin:10px 0 5px}input,select,textarea{width:100%;padding:10px;border:1px solid #b7cbc7;border-radius:7px;font:inherit;background:#fff}textarea{min-height:85px;resize:vertical}button{border:0;border-radius:7px;background:#166c61;color:white;font:inherit;font-weight:650;padding:11px 15px;cursor:pointer;margin-top:10px}button.secondary{background:#e2efeb;color:#18584f}button.reject{background:#a13e3e}button:disabled{opacity:.55;cursor:not-allowed}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.metric{background:#edf5f1;border-radius:8px;padding:12px}.metric small{display:block;color:#56716a}.metric strong{font-size:24px}.telemetry{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}.badge{background:#e2efeb;color:#113e40;border:1px solid #c6dcd5;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600}.badge.warn{background:#fdf3e0;color:#7a4b00;border-color:#edd29c}.badge.ok{background:#e4f4ea;color:#15583a;border-color:#bfe0cb}table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:10px 5px;text-align:left;border-bottom:1px solid #e1e9e5}pre{white-space:pre-wrap;font:13px system-ui;background:#eff4f3;padding:12px;overflow-wrap:anywhere}.note{font-size:12px}.status{font-weight:700;color:#166c61}a{color:#166c61}@media(max-width:800px){.layout{grid-template-columns:1fr}header{padding:15px}main{padding:0 12px}}
-</style></head><body><header><strong>Procurement Copilot</strong><span>Synthetic data · Personal portfolio demo</span></header><main><h1>Purchase recommendation</h1><p>Check stock, compare offers and review policy evidence before approving a recommendation. No orders are placed.</p><div class="telemetry" aria-label="Model status"><span id="modelBadge" class="badge">Active model: loading…</span><span id="latencyBadge" class="badge">Inference latency: —</span><span id="fallbackBadge" class="badge ok">Fallback: none</span></div><div class="layout"><div><section class="card"><h2>Request</h2><label>Employee API key</label><input id="key" type="password" value="demo-employee"><label>Natural-language request</label><textarea id="text">We need 500 industrial valves within 7 days. Budget $25,000.</textarea><button class="secondary" id="parse">Interpret request</button><p id="interpretMeta" class="note">Review extracted fields before submitting.</p><label>Product</label><select id="sku"><option value="V001">V001 · Industrial valves</option><option value="P001">P001 · Pressure pumps</option><option value="S001">S001 · Safety sensors</option><option value="D001">D001 · Drill components</option></select><div class="grid"><div><label>Required units</label><input id="quantity" type="number" min="1" value="500"></div><div><label>Budget (USD)</label><input id="budget" type="number" min="0" step=".01" value="25000"></div></div><label>Delivery deadline (days)</label><input id="days" type="number" min="1" value="7"><button id="run">Analyze request</button><p id="error" role="alert"></p></section><section class="card"><h2>Policy lookup</h2><label>Question</label><input id="policy" value="What is the supplier approval policy?"><button class="secondary" id="lookup">Retrieve policy</button><p id="policyMeta" class="note">Authoritative synthetic excerpts with optional unverified AI summary.</p><pre id="policyResult">Source excerpts will appear here.</pre></section></div><div><section class="card"><h2>Recommendation</h2><div id="metrics" class="metrics"></div><p id="status" class="status">Awaiting request</p><p id="reason"></p><div id="offers"></div><h2>Policy evidence</h2><pre id="sources">No evidence retrieved yet.</pre><h2>Workflow trace</h2><pre id="trace">No execution yet.</pre></section><section class="card"><h2>Buyer review</h2><label>Buyer API key</label><input id="buyer" type="password" value="demo-buyer"><label>Decision reason</label><input id="decisionReason" value="Reviewed budget and supplier eligibility"><button id="approve" disabled>Approve recommendation</button> <button id="reject" class="reject" disabled>Reject</button><p class="note">Approval is an audited demo decision only. No purchase order is created.</p><pre id="audit">No decision yet.</pre></section></div></div><p><a href="/docs">API documentation</a> · <a href="/health">Health check</a></p></main><script>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Procurement Copilot</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px system-ui;color:#162b33;background:#f3f6f5}
+header{background:#113e40;color:white;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center}
+header strong{font-size:22px}
+header span{font-size:12px;color:#c2ded8}
+main{max-width:1180px;margin:26px auto;padding:0 20px}
+h1{font-size:30px;letter-spacing:-1px;margin:0 0 6px}
+h2{font-size:17px;margin:0 0 14px}
+h3{font-size:14px;margin:16px 0 8px;color:#27494c}
+p{line-height:1.5;color:#53656b}
+.layout{display:grid;grid-template-columns:1fr 1.15fr;gap:18px}
+.card{background:white;border:1px solid #dce5e1;border-radius:13px;padding:22px;margin-bottom:16px}
+label{display:block;font-size:12px;font-weight:700;color:#435d60;margin:10px 0 5px}
+input,select,textarea{width:100%;padding:9px;border:1px solid #b7cbc7;border-radius:7px;font:inherit;background:#fff}
+input[type="checkbox"]{width:auto;margin-right:6px}
+textarea{min-height:80px;resize:vertical}
+button{border:0;border-radius:7px;background:#166c61;color:white;font:inherit;font-weight:650;padding:10px 14px;cursor:pointer;margin-top:10px}
+button.secondary{background:#e2efeb;color:#18584f}
+button.reject{background:#a13e3e}
+button.small{padding:5px 9px;font-size:12px;margin:0 4px 0 0}
+button:disabled{opacity:.55;cursor:not-allowed}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.grid4{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;gap:10px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.metric{background:#edf5f1;border-radius:8px;padding:12px}
+.metric small{display:block;color:#56716a}
+.metric strong{font-size:24px}
+.telemetry{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.badge{background:#e2efeb;color:#113e40;border:1px solid #c6dcd5;border-radius:999px;padding:5px 11px;font-size:12px;font-weight:600;display:inline-block}
+.badge.warn{background:#fdf3e0;color:#7a4b00;border-color:#edd29c}
+.badge.ok{background:#e4f4ea;color:#15583a;border-color:#bfe0cb}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;border-bottom:1px solid #dce5e1;padding-bottom:10px}
+.tab{margin:0;background:#edf5f1;color:#18584f}
+.tab.active{background:#113e40;color:#fff}
+.panel{display:none}
+.panel.active{display:block}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row button{margin-top:0}
+.checkline{display:flex;align-items:center;font-size:13px;font-weight:600;margin-top:12px}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}
+td,th{padding:8px 6px;text-align:left;border-bottom:1px solid #e1e9e5;vertical-align:top}
+pre{white-space:pre-wrap;font:12.5px system-ui;background:#eff4f3;padding:12px;overflow-wrap:anywhere;border-radius:7px}
+.note{font-size:12px}
+.status{font-weight:700;color:#166c61}
+.err{color:#a13e3e;font-size:13px;font-weight:600}
+.msg{color:#15583a;font-size:13px;font-weight:600}
+a{color:#166c61}
+@media(max-width:860px){.layout,.grid,.grid3,.grid4{grid-template-columns:1fr}header{padding:15px}main{padding:0 12px}}
+</style>
+</head>
+<body>
+<header><strong>Procurement Copilot</strong><span>Synthetic data · Local portfolio demo</span></header>
+<main>
+<h1>Purchase recommendation</h1>
+<p>Check stock, compare offers and review policy evidence before approving a recommendation. No orders are placed.</p>
+<div class="telemetry" aria-label="Model status">
+  <span id="modelBadge" class="badge">Active model: loading…</span>
+  <span id="latencyBadge" class="badge">Inference latency: —</span>
+  <span id="fallbackBadge" class="badge ok">Fallback: none</span>
+</div>
+
+<div class="layout">
+  <div>
+    <section class="card">
+      <h2>Request</h2>
+      <label>Employee API key</label>
+      <input id="key" type="password" value="demo-employee">
+      <label>Natural-language request</label>
+      <textarea id="text">We need 500 industrial valves within 7 days. Budget $25,000.</textarea>
+      <button class="secondary" id="parse">Interpret request</button>
+      <p id="interpretMeta" class="note">Review extracted fields before submitting.</p>
+      <label>Product (live from SQLite)</label>
+      <select id="sku"></select>
+      <div class="grid">
+        <div><label>Required units</label><input id="quantity" type="number" min="1" value="500"></div>
+        <div><label>Budget (USD)</label><input id="budget" type="number" min="0" step=".01" value="25000"></div>
+      </div>
+      <label>Delivery deadline (days)</label>
+      <input id="days" type="number" min="1" value="7">
+      <button id="run">Analyze request</button>
+      <p id="error" class="err" role="alert"></p>
+    </section>
+
+    <section class="card">
+      <h2>Policy lookup</h2>
+      <label>Question</label>
+      <input id="policy" value="What is the supplier approval policy?">
+      <button class="secondary" id="lookup">Retrieve policy</button>
+      <p id="policyMeta" class="note">Authoritative synthetic excerpts with optional unverified AI summary.</p>
+      <pre id="policyResult">Source excerpts will appear here.</pre>
+    </section>
+  </div>
+
+  <div>
+    <section class="card">
+      <h2>Recommendation</h2>
+      <div id="metrics" class="metrics"></div>
+      <p id="status" class="status">Awaiting request</p>
+      <p id="reason"></p>
+      <div id="offers"></div>
+      <h2>Policy evidence</h2>
+      <pre id="sources">No evidence retrieved yet.</pre>
+      <h2>Workflow trace</h2>
+      <pre id="trace">No execution yet.</pre>
+    </section>
+
+    <section class="card">
+      <h2>Buyer review</h2>
+      <label>Buyer API key</label>
+      <input id="buyer" type="password" value="demo-buyer">
+      <label>Decision reason</label>
+      <input id="decisionReason" value="Reviewed budget and supplier eligibility">
+      <button id="approve" disabled>Approve recommendation</button>
+      <button id="reject" class="reject" disabled>Reject</button>
+      <p class="note">Approval is an audited demo decision only. No purchase order is created.</p>
+      <pre id="audit">No decision yet.</pre>
+    </section>
+  </div>
+</div>
+
+<section class="card" id="adminCard">
+  <h2>Administrator Management Dashboard</h2>
+  <p class="note">Requires separate administrator credential. The LLM cannot modify inventory, suppliers, or policies. All changes persist in SQLite and are recorded in the audit log.</p>
+  <div class="grid">
+    <div>
+      <label>Admin API key</label>
+      <input id="adminKey" type="password" value="demo-admin">
+    </div>
+    <div style="display:flex;align-items:flex-end;gap:8px">
+      <button id="adminLoad">Load / Refresh dashboard</button>
+    </div>
+  </div>
+  <p id="adminMsg" class="msg" role="status"></p>
+  <p id="adminErr" class="err" role="alert"></p>
+
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="invPanel">Inventory &amp; Products</button>
+    <button class="tab" data-tab="supPanel">Suppliers</button>
+    <button class="tab" data-tab="polPanel">Policies &amp; RAG</button>
+    <button class="tab" data-tab="audPanel">Admin Audit Log</button>
+  </div>
+
+  <div id="invPanel" class="panel active">
+    <h3>Add or update product</h3>
+    <div class="grid3">
+      <div><label>SKU (e.g. G001)</label><input id="pSku" placeholder="G001"></div>
+      <div><label>Product name</label><input id="pName" placeholder="industrial gearboxes"></div>
+      <div><label>Stock quantity</label><input id="pStock" type="number" min="0" value="0"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="pCreate">Add product</button>
+      <button class="secondary" id="pUpdate">Update existing SKU</button>
+      <button class="secondary" id="pExport">Export inventory CSV</button>
+    </div>
+    <table id="invTable"></table>
+
+    <h3>Import inventory CSV</h3>
+    <p class="note">Header required: <code>sku,name,stock</code>. Invalid rows reject the entire batch atomically.</p>
+    <div class="grid">
+      <div><label>Upload CSV file</label><input id="invFile" type="file" accept=".csv,text/csv"></div>
+      <div><label>Duplicate handling</label><select id="invMode"><option value="skip">Skip existing SKUs</option><option value="upsert">Upsert (update existing)</option></select></div>
+    </div>
+    <label>Or paste CSV</label>
+    <textarea id="invCsv" placeholder="sku,name,stock&#10;G001,industrial gearboxes,75"></textarea>
+    <button class="secondary" id="invImport">Import inventory CSV</button>
+  </div>
+
+  <div id="supPanel" class="panel">
+    <h3>Add or update supplier offer</h3>
+    <div class="grid4">
+      <div><label>SKU</label><select id="sSku"></select></div>
+      <div><label>Supplier name</label><input id="sName" placeholder="Delta Demo"></div>
+      <div><label>Unit price (USD)</label><input id="sPrice" type="number" min="0.01" step="0.01" value="100.00"></div>
+      <div><label>Lead time (days)</label><input id="sLead" type="number" min="1" value="5"></div>
+    </div>
+    <div class="grid">
+      <div><label>Available capacity</label><input id="sCap" type="number" min="0" value="500"></div>
+      <div class="checkline"><input id="sApproved" type="checkbox" checked><label for="sApproved" style="margin:0">Approved supplier</label></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="sCreate">Add supplier offer</button>
+      <button class="secondary" id="sUpdate">Update existing offer</button>
+      <button class="secondary" id="sExport">Export suppliers CSV</button>
+    </div>
+    <table id="supTable"></table>
+
+    <h3>Import suppliers CSV</h3>
+    <p class="note">Header required: <code>sku,supplier,unit_cents,lead_days,capacity,approved</code>. Approved accepts <code>1/0</code> or <code>true/false</code>.</p>
+    <div class="grid">
+      <div><label>Upload CSV file</label><input id="supFile" type="file" accept=".csv,text/csv"></div>
+      <div><label>Duplicate handling</label><select id="supMode"><option value="skip">Skip existing offers</option><option value="upsert">Upsert (update existing)</option></select></div>
+    </div>
+    <label>Or paste CSV</label>
+    <textarea id="supCsv" placeholder="sku,supplier,unit_cents,lead_days,capacity,approved&#10;V001,Delta Demo,9500,6,600,1"></textarea>
+    <button class="secondary" id="supImport">Import suppliers CSV</button>
+  </div>
+
+  <div id="polPanel" class="panel">
+    <div class="row" style="justify-content:space-between">
+      <span id="ragStatus" class="badge">RAG index: not loaded</span>
+      <button class="secondary" id="ragRefresh">Refresh retrieval index</button>
+    </div>
+    <h3>Add or update synthetic policy</h3>
+    <div class="grid">
+      <div><label>Policy ID (e.g. PROC-04)</label><input id="polId" placeholder="PROC-04"></div>
+      <div><label>Title</label><input id="polTitle" placeholder="Split sourcing guideline"></div>
+    </div>
+    <label>Policy rule text</label>
+    <textarea id="polText" placeholder="Procurement teams may split orders only with buyer sign-off."></textarea>
+    <div class="row" style="margin-top:10px">
+      <button id="polCreate">Add policy</button>
+      <button class="secondary" id="polUpdate">Update existing policy</button>
+    </div>
+    <table id="polTable"></table>
+  </div>
+
+  <div id="audPanel" class="panel">
+    <p class="note">Most recent administrator data modifications (up to 100 events).</p>
+    <table id="audTable"></table>
+  </div>
+</section>
+
+<p><a href="/docs">API documentation</a> · <a href="/health">Health check</a></p>
+</main>
+<script>
 const $=id=>document.getElementById(id);let current=null;
 const money=c=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(c/100);
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function setNotice(msg,err){$('adminMsg').textContent=msg||'';$('adminErr').textContent=err||''}
 function updateTelemetry(mode,model,latencyMs,fallbackUsed,fallbackReason){
   $('modelBadge').textContent='Active model: '+model+' ('+mode+')';
   $('latencyBadge').textContent='Inference latency: '+(typeof latencyMs==='number'?latencyMs.toFixed(1)+' ms':'—');
@@ -10,16 +242,153 @@ function updateTelemetry(mode,model,latencyMs,fallbackUsed,fallbackReason){
   if(fallbackUsed){fb.className='badge warn';fb.textContent='Fallback: ACTIVE'+(fallbackReason?' — '+fallbackReason:'')}
   else{fb.className='badge ok';fb.textContent='Fallback: none'}
 }
-async function loadHealth(){try{const r=await fetch('/health');if(!r.ok)return;const d=await r.json();updateTelemetry(d.mode,d.active_model||d.mode,null,false,null)}catch(_){$('modelBadge').textContent='Active model: unavailable'}}
-async function api(path,payload,key){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-API-Key':key},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));return d}
-function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
-function render(d){current=d;$('metrics').replaceChildren();for(const [label,value] of [['Required',d.request.quantity],['In stock',d.inventory?.stock??'Unknown'],['Shortage',d.inventory?d.shortage:'Unknown']]){const b=el('div','');b.className='metric';b.append(el('small',label),el('strong',value));$('metrics').append(b)}
-$('status').textContent=d.status.replaceAll('_',' ');$('reason').textContent=d.reason+(d.recommendation?' · '+d.recommendation.supplier+' · '+money(d.recommendation.total_cents):'');$('offers').replaceChildren();if(d.candidates?.length){const table=el('table','');const head=el('tr','');for(const t of ['Supplier','Total','Days','Eligibility'])head.append(el('th',t));table.append(head);for(const o of d.candidates){const tr=el('tr','');for(const t of [o.supplier,money(o.total_cents),o.lead_days,o.eligible?'Eligible':o.exclusions.join(', ')])tr.append(el('td',t));table.append(tr)}$('offers').append(table)}
-$('sources').textContent=(d.citations||[]).map(s=>s.id+' — '+s.text).join('\n\n')||'Not needed for this branch.';$('trace').textContent=d.trace.join(' → ');$('audit').textContent=d.audit.map(a=>a.timestamp+' · '+a.actor+' · '+a.event+'\n'+a.detail).join('\n');$('approve').disabled=$('reject').disabled=d.status!=='pending_approval'}
+async function req(method,path,payload,key){
+  const opts={method,headers:{'X-API-Key':key}};
+  if(payload!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(payload)}
+  const r=await fetch(path,opts);
+  const ct=r.headers.get('content-type')||'';
+  if(ct.includes('application/json')){
+    const d=await r.json();
+    if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));
+    return d;
+  }
+  const t=await r.text();
+  if(!r.ok)throw Error(t||('HTTP '+r.status));
+  return t;
+}
+async function loadHealth(){try{const d=await req('GET','/health',undefined,'');updateTelemetry(d.mode,d.active_model||d.mode,null,false,null)}catch(_){$('modelBadge').textContent='Active model: unavailable'}}
+function fillSkuSelect(sel,products,keepValue){
+  const prev=keepValue?sel.value:'';
+  sel.replaceChildren();
+  for(const p of products){const o=el('option',p.sku+' · '+p.name);o.value=p.sku;sel.append(o)}
+  if(prev&&products.some(p=>p.sku===prev))sel.value=prev;
+}
+async function loadProducts(){
+  try{
+    const d=await req('GET','/api/products',undefined,$('key').value);
+    fillSkuSelect($('sku'),d.products,true);
+    fillSkuSelect($('sSku'),d.products,true);
+  }catch(e){$('error').textContent='Products: '+e.message}
+}
+function render(d){
+  current=d;$('metrics').replaceChildren();
+  for(const [label,value] of [['Required',d.request.quantity],['In stock',d.inventory?.stock??'Unknown'],['Shortage',d.inventory?d.shortage:'Unknown']]){
+    const b=el('div','','metric');b.append(el('small',label),el('strong',String(value)));$('metrics').append(b);
+  }
+  $('status').textContent=d.status.replaceAll('_',' ');
+  $('reason').textContent=d.reason+(d.recommendation?' · '+d.recommendation.supplier+' · '+money(d.recommendation.total_cents):'');
+  $('offers').replaceChildren();
+  if(d.candidates?.length){
+    const table=el('table');const head=el('tr');
+    for(const t of ['Supplier','Total','Days','Eligibility'])head.append(el('th',t));
+    table.append(head);
+    for(const o of d.candidates){
+      const tr=el('tr');
+      for(const t of [o.supplier,money(o.total_cents),String(o.lead_days),o.eligible?'Eligible':o.exclusions.join(', ')])tr.append(el('td',t));
+      table.append(tr);
+    }
+    $('offers').append(table);
+  }
+  $('sources').textContent=(d.citations||[]).map(s=>s.id+' — '+s.text).join('\n\n')||'Not needed for this branch.';
+  $('trace').textContent=d.trace.join(' → ');
+  $('audit').textContent=d.audit.map(a=>a.timestamp+' · '+a.actor+' · '+a.event+'\n'+a.detail).join('\n');
+  $('approve').disabled=$('reject').disabled=d.status!=='pending_approval';
+}
 function bind(id,fn){$(id).onclick=async()=>{const b=$(id);b.disabled=true;$('error').textContent='';try{await fn()}catch(e){$('error').textContent=e.message}finally{if(id==='approve'||id==='reject'){b.disabled=current?.status!=='pending_approval'}else b.disabled=false}}}
-bind('parse',async()=>{const res=await api('/api/interpret',{text:$('text').value},$('key').value);const {draft}=res;$('sku').value=draft.sku;$('quantity').value=draft.quantity;$('budget').value=draft.budget_cents/100;$('days').value=draft.deadline_days;updateTelemetry(res.mode,res.active_model,res.latency_ms,res.fallback_used,res.fallback_reason);$('interpretMeta').textContent='Review extracted fields before submitting. Model: '+res.active_model+' · '+res.latency_ms.toFixed(1)+' ms'+(res.fallback_used?' · FALLBACK ('+res.fallback_reason+')':'')});
-bind('run',async()=>{render(await api('/api/requests',{sku:$('sku').value,quantity:Number($('quantity').value),budget_cents:Math.round(Number($('budget').value)*100),deadline_days:Number($('days').value)},$('key').value))});
-for(const action of ['approve','reject'])bind(action,async()=>render(await api('/api/requests/'+current.id+'/decision',{action,reason:$('decisionReason').value},$('buyer').value)));
-bind('lookup',async()=>{const d=await api('/api/policy',{text:$('policy').value},$('key').value);updateTelemetry(d.model_mode||'offline',d.active_model||'extractive-offline',d.latency_ms,d.fallback_used,d.fallback_reason);$('policyMeta').textContent='Model: '+(d.active_model||'extractive-offline')+' · '+(typeof d.latency_ms==='number'?d.latency_ms.toFixed(1)+' ms':'—')+(d.fallback_used?' · FALLBACK ('+(d.fallback_reason||'unavailable')+')':'');let out=d.answer;if(d.unverified_ai_summary)out+='\n\nUnverified AI summary ('+(d.active_model||'model')+'):\n'+d.unverified_ai_summary;if(d.warning)out+='\n\nNote: '+d.warning;$('policyResult').textContent=out});
+bind('parse',async()=>{const res=await req('POST','/api/interpret',{text:$('text').value},$('key').value);const {draft}=res;$('sku').value=draft.sku;$('quantity').value=draft.quantity;$('budget').value=draft.budget_cents/100;$('days').value=draft.deadline_days;updateTelemetry(res.mode,res.active_model,res.latency_ms,res.fallback_used,res.fallback_reason);$('interpretMeta').textContent='Review extracted fields before submitting. Model: '+res.active_model+' · '+res.latency_ms.toFixed(1)+' ms'+(res.fallback_used?' · FALLBACK ('+res.fallback_reason+')':'')});
+bind('run',async()=>{render(await req('POST','/api/requests',{sku:$('sku').value,quantity:Number($('quantity').value),budget_cents:Math.round(Number($('budget').value)*100),deadline_days:Number($('days').value)},$('key').value))});
+for(const action of ['approve','reject'])bind(action,async()=>render(await req('POST','/api/requests/'+current.id+'/decision',{action,reason:$('decisionReason').value},$('buyer').value)));
+bind('lookup',async()=>{const d=await req('POST','/api/policy',{text:$('policy').value},$('key').value);updateTelemetry(d.model_mode||'offline',d.active_model||'extractive-offline',d.latency_ms,d.fallback_used,d.fallback_reason);$('policyMeta').textContent='Model: '+(d.active_model||'extractive-offline')+' · '+(typeof d.latency_ms==='number'?d.latency_ms.toFixed(1)+' ms':'—')+(d.fallback_used?' · FALLBACK ('+(d.fallback_reason||'unavailable')+')':'');let out=d.answer;if(d.unverified_ai_summary)out+='\n\nUnverified AI summary ('+(d.active_model||'model')+'):\n'+d.unverified_ai_summary;if(d.warning)out+='\n\nNote: '+d.warning;$('policyResult').textContent=out});
+
+// Tabs
+document.querySelectorAll('.tab').forEach(btn=>{
+  btn.onclick=()=>{
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+    btn.classList.add('active');$(btn.dataset.tab).classList.add('active');
+  };
+});
+function adminBind(id,fn){$(id).onclick=async()=>{const b=$(id);b.disabled=true;setNotice('','');try{await fn()}catch(e){setNotice('',e.message)}finally{b.disabled=false}}}
+async function adminReq(method,path,body){return req(method,path,body,$('adminKey').value)}
+async function downloadCsv(path,filename){
+  const csvText=await adminReq('GET',path);
+  const blob=new Blob([csvText],{type:'text/csv;charset=utf-8'});
+  const a=el('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();URL.revokeObjectURL(a.href);
+}
+function renderInventory(products){
+  fillSkuSelect($('sku'),products,true);fillSkuSelect($('sSku'),products,true);
+  const t=$('invTable');t.replaceChildren();
+  const h=el('tr');for(const c of ['SKU','Name','Stock','Actions'])h.append(el('th',c));t.append(h);
+  for(const p of products){
+    const tr=el('tr');tr.append(el('td',p.sku),el('td',p.name),el('td',String(p.stock)));
+    const td=el('td');
+    const ed=el('button','Edit','secondary small');ed.onclick=()=>{$('pSku').value=p.sku;$('pName').value=p.name;$('pStock').value=p.stock};
+    const dl=el('button','Delete','reject small');dl.onclick=async()=>{try{await adminReq('DELETE','/api/admin/products/'+encodeURIComponent(p.sku));setNotice('Deleted product '+p.sku,'');await loadAdminAll()}catch(e){setNotice('',e.message)}};
+    td.append(ed,dl);tr.append(td);t.append(tr);
+  }
+}
+function renderSuppliers(rows){
+  const t=$('supTable');t.replaceChildren();
+  const h=el('tr');for(const c of ['SKU','Supplier','Unit USD','Lead days','Capacity','Approved','Actions'])h.append(el('th',c));t.append(h);
+  for(const s of rows){
+    const tr=el('tr');
+    tr.append(el('td',s.sku),el('td',s.supplier),el('td',money(s.unit_cents)),el('td',String(s.lead_days)),el('td',String(s.capacity)),el('td',s.approved?'Yes':'No'));
+    const td=el('td');
+    const ed=el('button','Edit','secondary small');ed.onclick=()=>{$('sSku').value=s.sku;$('sName').value=s.supplier;$('sPrice').value=(s.unit_cents/100).toFixed(2);$('sLead').value=s.lead_days;$('sCap').value=s.capacity;$('sApproved').checked=!!s.approved};
+    const dl=el('button','Delete','reject small');dl.onclick=async()=>{try{await adminReq('DELETE','/api/admin/suppliers/'+encodeURIComponent(s.sku)+'/'+encodeURIComponent(s.supplier));setNotice('Deleted supplier '+s.supplier+' ('+s.sku+')','');await loadAdminAll()}catch(e){setNotice('',e.message)}};
+    td.append(ed,dl);tr.append(td);t.append(tr);
+  }
+}
+function renderRagStatus(idx){if(!idx)return;$('ragStatus').textContent='RAG index: '+idx.count+' policies ('+idx.source+') · refreshed '+idx.refreshed_at}
+function renderPolicies(data){
+  renderRagStatus(data.rag_index);
+  const t=$('polTable');t.replaceChildren();
+  const h=el('tr');for(const c of ['ID','Title','Rule text','Actions'])h.append(el('th',c));t.append(h);
+  for(const p of data.policies){
+    const tr=el('tr');
+    const idTd=el('td',p.id);if(p.required_gate)idTd.append(el('div','validation gate','badge warn'));
+    tr.append(idTd,el('td',p.title),el('td',p.text));
+    const td=el('td');
+    const ed=el('button','Edit','secondary small');ed.onclick=()=>{$('polId').value=p.id;$('polTitle').value=p.title;$('polText').value=p.text};
+    const dl=el('button','Delete','reject small');dl.onclick=async()=>{try{const r=await adminReq('DELETE','/api/admin/policies/'+encodeURIComponent(p.id));renderRagStatus(r.rag_index);setNotice('Deleted policy '+p.id+' and refreshed RAG index','');await loadAdminAll()}catch(e){setNotice('',e.message)}};
+    td.append(ed,dl);tr.append(td);t.append(tr);
+  }
+}
+function renderAudit(rows){
+  const t=$('audTable');t.replaceChildren();
+  const h=el('tr');for(const c of ['Timestamp','Event','Target','Detail'])h.append(el('th',c));t.append(h);
+  for(const a of rows){
+    const tr=el('tr');tr.append(el('td',a.timestamp),el('td',a.event),el('td',a.request_id),el('td',a.detail));t.append(tr);
+  }
+}
+async function loadAdminAll(){
+  const [inv,sup,pol,aud]=await Promise.all([
+    adminReq('GET','/api/admin/products'),
+    adminReq('GET','/api/admin/suppliers'),
+    adminReq('GET','/api/admin/policies'),
+    adminReq('GET','/api/admin/audit?limit=100'),
+  ]);
+  renderInventory(inv.products);renderSuppliers(sup.suppliers);renderPolicies(pol);renderAudit(aud.audit);
+}
+adminBind('adminLoad',async()=>{await loadAdminAll();setNotice('Dashboard loaded from SQLite.','')});
+adminBind('pCreate',async()=>{await adminReq('POST','/api/admin/products',{sku:$('pSku').value.trim().toUpperCase(),name:$('pName').value.trim(),stock:Number($('pStock').value)});setNotice('Added product '+$('pSku').value.trim().toUpperCase(),'');await loadAdminAll()});
+adminBind('pUpdate',async()=>{await adminReq('PUT','/api/admin/products/'+encodeURIComponent($('pSku').value.trim().toUpperCase()),{name:$('pName').value.trim(),stock:Number($('pStock').value)});setNotice('Updated product '+$('pSku').value.trim().toUpperCase(),'');await loadAdminAll()});
+adminBind('pExport',async()=>{await downloadCsv('/api/admin/export/inventory','inventory.csv');setNotice('Exported inventory.csv','')});
+$('invFile').onchange=async e=>{if(e.target.files[0])$('invCsv').value=await e.target.files[0].text()};
+adminBind('invImport',async()=>{const r=await adminReq('POST','/api/admin/import/inventory',{csv_text:$('invCsv').value,mode:$('invMode').value});setNotice('Inventory import done: inserted '+r.inserted+', updated '+r.updated+', skipped '+r.skipped,'');await loadAdminAll()});
+
+adminBind('sCreate',async()=>{await adminReq('POST','/api/admin/suppliers',{sku:$('sSku').value,supplier:$('sName').value.trim(),unit_cents:Math.round(Number($('sPrice').value)*100),lead_days:Number($('sLead').value),capacity:Number($('sCap').value),approved:$('sApproved').checked});setNotice('Added supplier offer.','');await loadAdminAll()});
+adminBind('sUpdate',async()=>{await adminReq('PUT','/api/admin/suppliers/'+encodeURIComponent($('sSku').value)+'/'+encodeURIComponent($('sName').value.trim()),{unit_cents:Math.round(Number($('sPrice').value)*100),lead_days:Number($('sLead').value),capacity:Number($('sCap').value),approved:$('sApproved').checked});setNotice('Updated supplier offer.','');await loadAdminAll()});
+adminBind('sExport',async()=>{await downloadCsv('/api/admin/export/suppliers','suppliers.csv');setNotice('Exported suppliers.csv','')});
+$('supFile').onchange=async e=>{if(e.target.files[0])$('supCsv').value=await e.target.files[0].text()};
+adminBind('supImport',async()=>{const r=await adminReq('POST','/api/admin/import/suppliers',{csv_text:$('supCsv').value,mode:$('supMode').value});setNotice('Suppliers import done: inserted '+r.inserted+', updated '+r.updated+', skipped '+r.skipped,'');await loadAdminAll()});
+
+adminBind('polCreate',async()=>{const r=await adminReq('POST','/api/admin/policies',{id:$('polId').value.trim().toUpperCase(),title:$('polTitle').value.trim(),text:$('polText').value.trim()});renderRagStatus(r.rag_index);setNotice('Added policy and refreshed RAG index.','');await loadAdminAll()});
+adminBind('polUpdate',async()=>{const r=await adminReq('PUT','/api/admin/policies/'+encodeURIComponent($('polId').value.trim().toUpperCase()),{title:$('polTitle').value.trim(),text:$('polText').value.trim()});renderRagStatus(r.rag_index);setNotice('Updated policy and refreshed RAG index.','');await loadAdminAll()});
+adminBind('ragRefresh',async()=>{const r=await adminReq('POST','/api/admin/rag/refresh');renderRagStatus(r.rag_index);setNotice('RAG index refreshed from SQLite.','')});
+
 loadHealth();
-</script></body></html>
+loadProducts();
+</script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 .venv/
 .env
 runtime/
+backups/
 __pycache__/
 .pytest_cache/
 *.pyc

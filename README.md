@@ -58,6 +58,8 @@ Open **http://127.0.0.1:8001**. If Ollama stops or returns invalid JSON/schema o
 
 To run natively without Docker, set `OLLAMA_BASE_URL=http://127.0.0.1:11434` instead of `host.docker.internal`.
 
+- **Admin Dashboard (`ADMIN_KEY`, default `demo-admin`)**: separate administrator role with FastAPI CRUD endpoints for products/inventory, supplier offers, and synthetic policies; atomic CSV import/export (`skip` or `upsert`); dynamic product `<select>` and dynamic Ollama/offline SKU mapping from SQLite; automatic RAG index refresh after policy edits; and full audit logging of every data modification. The LLM cannot modify inventory, suppliers, or policies.
+
 ## API walkthrough
 ```bash
 curl http://127.0.0.1:8000/health

@@ -31,6 +31,13 @@ Follow README. Verify tests and evaluation. A local successful recommendation do
    - **Frontend telemetry:** `index.html` fetches `/health` on load and displays active model, inference latency (ms), and fallback status badges.
    - **Data & privacy:** All prompts and synthetic policy excerpts stay on the local machine; no paid APIs or external inference endpoints are used.
 
+## Stage 2A-bis: Administrator Dashboard, Dynamic Catalog & DB-Backed Policies
+- Set a strong distinct `ADMIN_KEY` (default `demo-admin`). Startup rejects duplicate keys across `EMPLOYEE_KEY`, `BUYER_KEY`, and `ADMIN_KEY` with HTTP `500` rather than silently shadowing a role.
+- Separation of duties: `admin` manages products, suppliers, policies, CSV imports/exports, and RAG refresh; `admin` cannot approve buyer decisions (`403`).
+- SQLite `policies` table is created and seeded non-destructively via `INSERT OR IGNORE` from `data/policies.json`, preserving all historical `requests` and `audit` rows.
+- Back up SQLite volumes before testing upgrades and run new versions in an isolated container and cloned volume (`procurement-copilot-admin-test` on `127.0.0.1:8002`, volume `procurement-demo-admin-test`).
+- All admin mutations write parameterized audit records (`product_created`, `product_updated`, `product_deleted`, `supplier_created`, `supplier_updated`, `supplier_deleted`, `policy_created`, `policy_updated`, `policy_deleted`, `inventory_csv_imported`, `suppliers_csv_imported`).
+
 ## Stage 2B: optional Microsoft Foundry integration (not live-tested)
 Official docs: https://learn.microsoft.com/en-us/azure/ai-foundry/foundry-models/how-to/use-chat-completions
 1. Use an Azure subscription that you control. Create a Foundry/Azure OpenAI resource and deploy a chat model that supports the v1 chat completions API. Choose your region/account based on actual availability.
