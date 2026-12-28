@@ -2,7 +2,7 @@
 
 **Independent personal portfolio / interview practice project.** Synthetic data only; not affiliated with any employer, no live ERP/vendor access, no production deployment, and no enterprise security certification.
 
-> **Current branch:** `feature/enterprise-ai-security-v2` (local feature branch — not merged or pushed to `main`).
+> **Current branch:** `feature/enterprise-ai-security-v2` (pull request targeting `main`).
 
 ## Overview
 A controlled, offline-first agentic AI procurement copilot built with **FastAPI**, **LangGraph**, **LangChain Core**, **Pydantic**, and **SQLite**. Version 2.0 layers enterprise-inspired Zero-Trust security controls around the deterministic procurement workflow while preserving all existing features (offline mode, optional Ollama & Azure OpenAI adapters, dynamic Admin CRUD, CSV import/export, RAG policy retrieval, and mandatory human buyer approval with zero automatic PO execution).
@@ -30,16 +30,64 @@ A controlled, offline-first agentic AI procurement copilot built with **FastAPI*
    - Hardened non-root Dockerfile with read-only app/data directories.
    - CI pipeline template adds **Bandit SAST**, **pip-audit**, **secret scanning**, **unit/regression**, **security v1 + v2**, and **AI evaluation gates** before container build.
 
+## Architecture Diagram (Version 2.0 Zero-Trust Security)
+
+```mermaid
+flowchart TB
+  subgraph UntrustedEdge["Trust Boundary 1: Untrusted External Input"]
+    U["Callers: Employee · Buyer · Finance · Admin · Auditor"]
+    EXT["Prompt Text · HTTP Headers · Retrieved Policy Docs"]
+  end
+
+  subgraph IdentityBoundary["Trust Boundary 2: Authentication & Gateway"]
+    MW["FastAPI Middleware<br/>X-Correlation-ID · nosniff · DENY · no-store<br/>Structured JSON Logs + Secret Redaction"]
+    JWT["JWT HS256 Verifier (app/jwt_utils.py)<br/>Alg Allowlist · Signature · exp/nbf/iat · iss · aud"]
+    CTX["Immutable SecurityContext (frozen dataclass)<br/>user_id · role · request_id · frozenset(scopes)"]
+  end
+
+  subgraph UntrustedLLM["Trust Boundary 3: Untrusted AI Layer"]
+    WRAP["Delimiter Isolation<br/>&lt;untrusted_data trust='none'&gt; + tag escape"]
+    QUAR["RAG Indirect Injection Quarantine<br/>(app/rag.py + app/security.py)"]
+    LLM["Optional Model Adapter<br/>Offline Regex | Local Ollama | Azure v1"]
+    GATE_OUT["Citation Grounding + Unsafe Directive Gate"]
+  end
+
+  subgraph ControlPlane["Trust Boundary 4: Deterministic LangGraph Workflow"]
+    INV["inventory_agent"]
+    SUP["supplier_agent"]
+    FIN["finance_agent (Exact int cents)"]
+    POL["policy_agent"]
+    VAL["validation_agent<br/>PROC-01 · PROC-02 · PROC-03<br/>order_created = False"]
+  end
+
+  subgraph DataBoundary["Trust Boundary 5: Zero-Trust Tool & Data Layer"]
+    TOOLS["Tool Allow-List (app/tools.py)<br/>Strict Pydantic Args · Monotonic Scope Intersection<br/>Output Sanitization (No PO / Raw SQL Tools)"]
+    SQL[("SQLite Parameterized SQL<br/>owner_user_id · allowed_skus · approved=1 · ACLs")]
+    AUDIT[("auth_audit (Append-Only)<br/>SHA-256 Hash Chain · SQLite Triggers<br/>Signed Checkpoint Export")]
+  end
+
+  U --> MW --> JWT --> CTX
+  EXT --> WRAP --> LLM --> GATE_OUT
+  EXT --> QUAR --> WRAP
+  CTX --> INV
+  INV -->|Shortage > 0| SUP --> FIN --> POL --> VAL
+  INV -->|Sufficient or Unknown| VAL
+  VAL -->|Compliant| BUYER["Mandatory Human Buyer Approval<br/>(No Auto-PO Tool Exists)"]
+  INV & SUP & POL & VAL --> TOOLS --> SQL
+  JWT & TOOLS & VAL --> AUDIT
+  AUDIT --> AUDITOR["Auditor Verification (/api/audit/verify)"]
+```
+
 ## Verified Test Results (Offline Mode, Python 3.14.0)
 
 | Check | Result |
 |---|---|
-| Combined Pytest suite (`python -m pytest -q`) | **`96 passed, 0 failed, 0 skipped` in `1.34s`** |
-| — `tests/test_app.py` (functional, mocks, admin CRUD) | `28 passed in 0.45s` |
-| — `tests/test_evaluation_regression.py` (22 cases + 4 hit@2 + reports) | `28 passed in 0.60s` |
-| — `tests/test_security.py` (RBAC, SQLi, injection, grounding, migration) | `26 passed in 0.41s` |
-| — `tests/test_security_v2.py` (JWT, SecurityContext, RAG quarantine, audit chain) | `14 passed in 0.36s` |
-| Evaluation gate (`python -m evaluation.run`) | **`gate_passed: True`** · Business: **`22/22`** · Retrieval Hit@2: **`4/4`** · Security: **`8/8`** · Median: **`2.74 ms`** |
+| Combined Pytest suite (`python -m pytest -q`) | **`96 passed, 0 failed, 0 skipped` in `1.39s`** |
+| — `tests/test_app.py` (functional, mocks, admin CRUD) | `28 passed` |
+| — `tests/test_evaluation_regression.py` (22 cases + 4 hit@2 + reports) | `28 passed` |
+| — `tests/test_security.py` (RBAC, SQLi, injection, grounding, migration) | `26 passed` |
+| — `tests/test_security_v2.py` (JWT, SecurityContext, RAG quarantine, audit chain) | `14 passed` |
+| Evaluation gate (`python -m evaluation.run`) | **`gate_passed: True`** · Business: **`22/22`** · Retrieval Hit@2: **`4/4`** · Security: **`8/8`** · Median: **`2.66 ms`** |
 
 > Full matrix, remediated findings, and unexecuted scan notes are in [docs/SECURITY_TEST_REPORT.md](docs/SECURITY_TEST_REPORT.md).
 
