@@ -1,10 +1,10 @@
 # Automated Evaluation Report
 
-- **Generated (UTC):** `2026-12-28T21:01:25.263489+00:00`
+- **Generated (UTC):** `2026-12-28T23:04:49.733695+00:00`
 - **Business Scenarios:** `22/22`
 - **Retrieval Hit@2:** `4/4`
 - **Security & Approval Checks:** `8/8`
-- **Median Scenario Latency:** `2.7 ms`
+- **Median Scenario Latency:** `2.74 ms`
 - **Overall Gate:** `PASS`
 
 ## Business & Policy Scenarios (Expected vs Actual)

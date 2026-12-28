@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from app import db
 from app.auth import UserPrincipal
+from app.security import scan_untrusted_documents
 
 _INDEX_CACHE: dict[str, dict] = {}
 
@@ -101,11 +102,21 @@ def retrieve(
 
 
 def policy_answer(query: str, principal: UserPrincipal | None = None) -> dict:
-    sources = retrieve(query, 2, principal=principal)
+    raw_sources = retrieve(query, 2, principal=principal)
+    safe_sources, flagged_sources = scan_untrusted_documents(raw_sources)
+    quarantined_ids = [d["id"] for d in flagged_sources]
+    rag_flags = sorted({f for d in flagged_sources for f in d.get("security_flags", [])})
     return {
-        "answer": " ".join(f'{d["text"]} [{d["id"]}]' for d in sources)
-        if sources
-        else "No relevant policy found; ask the procurement team.",
-        "sources": sources,
+        "answer": " ".join(f'{d["text"]} [{d["id"]}]' for d in safe_sources)
+        if safe_sources
+        else (
+            "Retrieved policy document(s) were quarantined due to suspicious instruction patterns; ask the procurement team."
+            if flagged_sources
+            else "No relevant policy found; ask the procurement team."
+        ),
+        "sources": safe_sources + flagged_sources,
+        "safe_sources": safe_sources,
+        "quarantined_policy_ids": quarantined_ids,
+        "rag_security_flags": rag_flags,
         "mode": "extractive_offline",
     }

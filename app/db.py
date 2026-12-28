@@ -7,9 +7,17 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.audit_chain import (
+    GENESIS_HASH,
+    compute_event_hash,
+    redact_audit_value,
+    sign_checkpoint,
+    verify_chain,
+)
 from app.auth import (
     AUDIT_READ_ALL,
     AUDIT_READ_FINANCE,
+    AUDIT_VERIFY,
     DECISION_APPROVE,
     FINANCE_READ,
     INVENTORY_READ,
@@ -85,6 +93,51 @@ def _migrate(c: sqlite3.Connection) -> None:
     if "correlation_id" not in aud_cols:
         c.execute("ALTER TABLE audit ADD COLUMN correlation_id TEXT")
 
+    auth_aud_cols = _table_columns(c, "auth_audit")
+    if "agent_name" not in auth_aud_cols:
+        c.execute("ALTER TABLE auth_audit ADD COLUMN agent_name TEXT NOT NULL DEFAULT ''")
+    if "tool_name" not in auth_aud_cols:
+        c.execute("ALTER TABLE auth_audit ADD COLUMN tool_name TEXT NOT NULL DEFAULT ''")
+    if "prev_hash" not in auth_aud_cols:
+        c.execute("ALTER TABLE auth_audit ADD COLUMN prev_hash TEXT")
+    if "event_hash" not in auth_aud_cols:
+        c.execute("ALTER TABLE auth_audit ADD COLUMN event_hash TEXT")
+
+    # Backfill hash chain on any legacy unhashed auth_audit rows before enabling triggers.
+    unhashed = c.execute(
+        "SELECT COUNT(*) FROM auth_audit WHERE prev_hash IS NULL OR event_hash IS NULL"
+    ).fetchone()[0]
+    if unhashed > 0:
+        c.execute("DROP TRIGGER IF EXISTS prevent_auth_audit_update")
+        rows = [
+            dict(r)
+            for r in c.execute("SELECT * FROM auth_audit ORDER BY id ASC").fetchall()
+        ]
+        prev = GENESIS_HASH
+        for row in rows:
+            ev_hash = compute_event_hash(prev, row)
+            c.execute(
+                "UPDATE auth_audit SET prev_hash=?, event_hash=? WHERE id=?",
+                (prev, ev_hash, row["id"]),
+            )
+            prev = ev_hash
+
+    # Enforce append-only semantics inside SQLite (defense against accidental/unauthorized mutation).
+    c.executescript(
+        """
+        CREATE TRIGGER IF NOT EXISTS prevent_auth_audit_update
+        BEFORE UPDATE ON auth_audit
+        BEGIN
+            SELECT RAISE(ABORT, 'auth_audit is append-only: updates are forbidden');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_auth_audit_delete
+        BEFORE DELETE ON auth_audit
+        BEGIN
+            SELECT RAISE(ABORT, 'auth_audit is append-only: deletions are forbidden');
+        END;
+        """
+    )
+
 
 def init() -> None:
     with connect() as c:
@@ -146,12 +199,16 @@ def init() -> None:
                 correlation_id TEXT,
                 user_id TEXT,
                 role TEXT,
+                agent_name TEXT NOT NULL DEFAULT '',
+                tool_name TEXT NOT NULL DEFAULT '',
                 action TEXT NOT NULL,
                 resource TEXT NOT NULL,
                 decision TEXT NOT NULL,
                 reason TEXT NOT NULL,
                 timestamp TEXT NOT NULL,
-                detail TEXT NOT NULL
+                detail TEXT NOT NULL,
+                prev_hash TEXT NOT NULL,
+                event_hash TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_auth_audit_ts ON auth_audit(id DESC);
             CREATE INDEX IF NOT EXISTS idx_auth_audit_user ON auth_audit(user_id);
@@ -273,28 +330,83 @@ def record_auth_audit(
     decision: str,
     reason: str,
     detail: dict | None = None,
-) -> None:
-    """Persist an immutable authorization/security audit record."""
+    agent_name: str = "",
+    tool_name: str = "",
+) -> dict:
+    """Persist a redacted, SHA-256 hash-chained append-only authorization audit event."""
+    safe_detail = json.dumps(redact_audit_value(detail or {}), sort_keys=True)
+    safe_reason = str(redact_audit_value(reason))
+    event_data = {
+        "correlation_id": correlation_id or current_correlation_id(),
+        "user_id": user_id or "anonymous",
+        "role": role or "none",
+        "agent_name": agent_name or "",
+        "tool_name": tool_name or "",
+        "action": action,
+        "resource": resource,
+        "decision": decision,
+        "reason": safe_reason,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "detail": safe_detail,
+    }
     with connect() as c:
-        c.execute(
+        c.execute("BEGIN IMMEDIATE")
+        last = c.execute(
+            "SELECT event_hash FROM auth_audit ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        prev_hash = last["event_hash"] if last and last["event_hash"] else GENESIS_HASH
+        event_hash = compute_event_hash(prev_hash, event_data)
+        cur = c.execute(
             """
             INSERT INTO auth_audit(
-                correlation_id, user_id, role, action, resource,
-                decision, reason, timestamp, detail
-            ) VALUES(?,?,?,?,?,?,?,?,?)
+                correlation_id, user_id, role, agent_name, tool_name,
+                action, resource, decision, reason, timestamp, detail,
+                prev_hash, event_hash
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
-                correlation_id or current_correlation_id(),
-                user_id or "anonymous",
-                role or "none",
-                action,
-                resource,
-                decision,
-                reason,
-                datetime.now(timezone.utc).isoformat(),
-                json.dumps(detail or {}),
+                event_data["correlation_id"],
+                event_data["user_id"],
+                event_data["role"],
+                event_data["agent_name"],
+                event_data["tool_name"],
+                event_data["action"],
+                event_data["resource"],
+                event_data["decision"],
+                event_data["reason"],
+                event_data["timestamp"],
+                event_data["detail"],
+                prev_hash,
+                event_hash,
             ),
         )
+        return {"id": cur.lastrowid, "prev_hash": prev_hash, "event_hash": event_hash}
+
+
+def verify_auth_audit_chain(principal: UserPrincipal | None = None) -> dict:
+    """Verify full SHA-256 hash chain integrity across auth_audit."""
+    if principal is not None:
+        principal.require_permission(AUDIT_VERIFY, "audit:verify")
+    with connect() as c:
+        rows = [
+            dict(r)
+            for r in c.execute(
+                """
+                SELECT id, correlation_id, user_id, role, agent_name, tool_name,
+                       action, resource, decision, reason, timestamp, detail,
+                       prev_hash, event_hash
+                FROM auth_audit
+                ORDER BY id ASC
+                """
+            )
+        ]
+    return verify_chain(rows)
+
+
+def export_audit_checkpoint(principal: UserPrincipal) -> dict:
+    """Verify chain and produce a portable (optionally HMAC-signed) checkpoint."""
+    verification = verify_auth_audit_chain(principal=principal)
+    return sign_checkpoint(verification)
 
 
 def query_auth_audit(
@@ -330,8 +442,9 @@ def query_auth_audit(
             dict(r)
             for r in c.execute(
                 f"""
-                SELECT id, correlation_id, user_id, role, action, resource,
-                       decision, reason, timestamp, detail
+                SELECT id, correlation_id, user_id, role, agent_name, tool_name,
+                       action, resource, decision, reason, timestamp, detail,
+                       prev_hash, event_hash
                 FROM auth_audit
                 {where}
                 ORDER BY id DESC
