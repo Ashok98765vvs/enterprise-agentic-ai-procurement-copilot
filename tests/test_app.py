@@ -156,7 +156,7 @@ def test_ollama_policy_mock_and_fallback(client,monkeypatch):
     calls=[]
     def post(url,**kw):
         calls.append(url)
-        return httpx.Response(200,request=httpx.Request("POST",url),json={"message":{"content":"Use approved suppliers only [PROC-01] with buyer approval [PROC-02]."}})
+        return httpx.Response(200,request=httpx.Request("POST",url),json={"message":{"content":"Use approved suppliers only [PROC-01] after checking capacity and delivery."}})
     monkeypatch.setattr(httpx,"post",post)
     r=client.post("/api/policy",headers=E,json={"text":"supplier eligibility"}).json()
     assert r["active_model"]=="qwen2.5:3b" and r["fallback_used"] is False

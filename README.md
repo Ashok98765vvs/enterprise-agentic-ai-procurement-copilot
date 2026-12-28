@@ -1,110 +1,115 @@
 # Enterprise Agentic AI Procurement Copilot
 
-**Independent personal portfolio / interview practice project.** Inspired by Jack's description of a Halliburton AI engineering role. Not affiliated with Halliburton; no company data, proprietary policies, live vendors, ERP access or purchasing authority. All records and policy text are fictional.
+**Independent personal portfolio / interview practice project.** Not affiliated with any employer; no company data, proprietary policies, live vendors, ERP access, or purchasing authority. All records and policy text are synthetic.
 
-## What it does
-An employee enters a request, reviews the extracted fields, submits it, and gets a traceable recommendation. LangGraph coordinates specialist workflow nodes, LangChain Core exposes SQL tools, FastAPI validates requests, SQLite stores inventory, supplier offers, decisions and audit events. Sparse-vector retrieval provides synthetic policy citations. A buyer can approve or reject a recommendation, but no purchase order is ever sent.
+## Overview
+A controlled, offline-first agentic AI procurement copilot built with **FastAPI**, **LangGraph**, **LangChain Core**, **Pydantic**, and **SQLite**. An employee submits a procurement request, specialist workflow nodes check inventory, evaluate approved suppliers using exact integer cents, retrieve ACL-scoped policy citations, and hold eligible recommendations for **human buyer approval** (`order_created: false` — no purchase order is ever automatically executed).
 
-Default mode is deterministic/offline (no API key or AI usage charges). Two optional model modes draft structured intent and an unverified policy summary; neither can execute purchases or override validation:
-- **Local Ollama (`MODEL_MODE=ollama`)**: calls a locally running Ollama server (`/api/chat`, tested with `qwen2.5:3b`, `stream: false`, `temperature: 0`, structured JSON schema via `format`). The model extracts `budget_usd` into an internal `_OllamaDraft` schema and Python `Decimal` deterministically converts dollars to exact integer `budget_cents` before Pydantic `Request` validation. On connection errors, timeouts, or invalid output, request extraction falls back to the offline regex parser and policy lookup falls back to extractive excerpts.
-- **Microsoft Foundry / Azure OpenAI (`MODEL_MODE=azure`)**: mock-tested chat completions adapter (not live-tested).
+### What's New in v3.0 (Security, RBAC & Automated Evaluation Upgrade)
+1. **Per-User RBAC at the SQL and Tool Layers (`app/auth.py`, `app/tools.py`, `app/db.py`)**
+   - Four server-side roles: **Employee**, **Buyer**, **Finance**, and **Administrator** (with a fifth scoped employee account `emp-002` demonstrating row-level SKU restriction and approved-only supplier filtering).
+   - Individual API keys stored as SHA-256 hashes in SQLite (`users` table) and compared with `secrets.compare_digest`. Client-supplied headers (`X-Role`, `X-User-Id`) and prompt claims are never trusted.
+   - Strict static tool allow-list (`inventory_lookup`, `supplier_lookup`, `policy_lookup`) with zero PO-creation, payment, or raw-SQL tools.
+   - Dedicated `auth_audit` log recording every allow/deny auth and tool-execution decision with `correlation_id`.
+   - New read-only **Finance Oversight** endpoints (`/api/finance/*`) and **Admin Security Audit & Users** endpoints (`/api/admin/security-audit`, `/api/admin/users`).
+2. **Automated AI Evaluation & CI/CD Regression Gates (`evaluation/`, `tests/test_evaluation_regression.py`, `.github/workflows/ci.yml`)**
+   - Expanded **22-scenario** evaluation dataset covering sufficient inventory, exact stock match, shortages, supplier eligibility, capacity/lead boundaries, budget boundaries (exact & 1 cent under), unapproved supplier rejection, and missing policy gate violations.
+   - Generates **expected-vs-actual** JSON and Markdown reports (`evaluation/latest_offline_report.json`, `evaluation/reports/eval_report.md`).
+   - GitHub Actions workflow runs separate unit/regression, security, and AI evaluation jobs and gates Docker container builds on all checks passing.
+3. **Enterprise Production Readiness (`app/logging_utils.py`, `app/security.py`, `app/llm.py`, `app/main.py`)**
+   - Structured JSON logging with secret redaction, `X-Correlation-ID` propagation across HTTP → LangGraph → Tools → SQLite audit logs, and security headers (`nosniff`, `DENY`, `no-referrer`).
+   - Defense-in-depth prompt-injection flagging and **hallucination grounding gate** that rejects LLM summaries citing unverified `[POLICY-ID]` tags.
+   - Strict `extra="forbid"` Pydantic schemas, exact Python `int` cent arithmetic, and non-destructive schema migrations for existing SQLite databases.
 
-This is a controlled agentic workflow, not a swarm of autonomous LLMs. Offline retrieval is token-based cosine ranking and extractive answers, not neural embeddings. The frontend displays live **Active model**, **Inference latency**, and **Fallback status** badges populated from `/health`, `/api/interpret`, and `/api/policy`.
+## Demo Users (Local Portfolio Only)
 
-## Quick start on macOS (Intel or Apple Silicon)
+| User ID | Name | Role | Default Key | Data-Layer Scope |
+|---|---|---|---|---|
+| `emp-001` | Alice Operations | `employee` | `demo-employee` | Full demo catalog (`*`), own requests only, `public` policies |
+| `emp-002` | Bob Safety | `employee` | `demo-employee-2` | SKUs `P001, S001` only, approved suppliers only, own requests only, `public` policies |
+| `buy-001` | Carol Procurement | `buyer` | `demo-buyer` | All requests, approve/reject (`order_created: false`), `public` + `procurement` policies |
+| `fin-001` | David Finance | `finance` | `demo-finance` | Read-only `/api/finance/*` oversight & spend exposure, `public` + `finance` policies |
+| `adm-001` | Eve Admin | `admin` | `demo-admin` | Catalog/policy CRUD, CSV import/export, RAG refresh, users & audit logs (cannot approve) |
 
-1. Install Python 3.12 from https://www.python.org/downloads/ and optionally VS Code from https://code.visualstudio.com/.
-2. Extract the ZIP in Finder. Open Terminal and change to the extracted folder. Example:
-   ```bash
-   cd ~/Downloads/procurement-copilot
-   python3 --version
-   ```
-3. If the version isn't 3.12, install it and use `python3.12` in the commands. Run:
-   ```bash
-   python3.12 -m venv .venv
-   source .venv/bin/activate
-   python -m pip install --upgrade pip
-   python -m pip install -r requirements-dev.txt
-   python -m pytest -q
-   python -m evaluation.run
-   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-   ```
-   Alternative if python3 is 3.12: `bash run.sh`.
-4. Open **http://127.0.0.1:8000** in Chrome or Safari. Swagger: **http://127.0.0.1:8000/docs**.
-5. Use the prefilled request, click Interpret request, review the fields, and click Analyze request. Expect shortage 180; Atlas Demo, $19,800, 5 days; pending approval. Open the trace and citations. Then approve using the buyer key. No order is created.
-6. Try budget $100, a deadline of 1 day, and required quantity 100. See the blocked and no-purchase branches.
-7. Stop server with Ctrl+C. Restart with `source .venv/bin/activate` then the uvicorn command. Database persists in runtime/copilot.db. To reset **demo data only**, stop the server and remove that file. Do not reset an actual production database.
+## Quick Start
 
-First-time dependency installation requires internet. After install, offline mode uses no external service. If port 8000 is occupied, use `--port 8001` and open that port instead. If dependencies fail, verify Python version/architecture and availability of package downloads.
-
-## Local Ollama mode (no paid APIs)
-Tested on macOS with Ollama `0.40.14` and the local `qwen2.5:3b` model (`1.9 GB`, `Q4_K_M`):
 ```bash
-ollama list                         # confirm qwen2.5:3b is installed locally
-curl http://127.0.0.1:11434/api/tags # verify Ollama API is running
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m pytest -v
+python -m evaluation.run --output-json evaluation/latest_offline_report.json --output-md evaluation/reports/eval_report.md
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-Run the upgraded Docker container alongside an existing offline container on port `8000` (using `host.docker.internal:11434` to reach Ollama on the macOS host and a separate SQLite volume to avoid lock contention):
-```bash
-docker build -t procurement-copilot:ollama .
-docker volume create procurement-demo-ollama
-docker run -d --name procurement-copilot-ollama --restart unless-stopped \
-  -p 127.0.0.1:8001:8000 -v procurement-demo-ollama:/app/runtime \
-  -e MODEL_MODE=ollama \
-  -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
-  -e OLLAMA_MODEL=qwen2.5:3b \
-  procurement-copilot:ollama
-```
-Open **http://127.0.0.1:8001**. If Ollama stops or returns invalid JSON/schema output, the UI automatically flags **Fallback: ACTIVE** and uses the deterministic offline parser or extractive policy excerpts. Inventory, supplier eligibility, integer-cent cost calculation, policy gate validation, and human approval never call the LLM.
 
-To run natively without Docker, set `OLLAMA_BASE_URL=http://127.0.0.1:11434` instead of `host.docker.internal`.
+Open **http://127.0.0.1:8000** (UI), **http://127.0.0.1:8000/docs** (Swagger), or **http://127.0.0.1:8000/health**.
 
-- **Admin Dashboard (`ADMIN_KEY`, default `demo-admin`)**: separate administrator role with FastAPI CRUD endpoints for products/inventory, supplier offers, and synthetic policies; atomic CSV import/export (`skip` or `upsert`); dynamic product `<select>` and dynamic Ollama/offline SKU mapping from SQLite; automatic RAG index refresh after policy edits; and full audit logging of every data modification. The LLM cannot modify inventory, suppliers, or policies.
+Default mode is **offline deterministic** (`MODEL_MODE=offline`, zero external calls or API cost). Optional adapters:
+- **Local Ollama (`MODEL_MODE=ollama`)**: calls local `/api/chat` (`qwen2.5:3b` tested) with `_OllamaDraft` (`budget_usd` converted via Python `Decimal` to exact integer cents) and automatic deterministic fallback.
+- **Azure OpenAI v1 (`MODEL_MODE=azure`)**: mock-tested adapter (not live-tested).
 
-## API walkthrough
-```bash
-curl http://127.0.0.1:8000/health
-curl -X POST http://127.0.0.1:8000/api/requests \
-  -H 'Content-Type: application/json' -H 'X-API-Key: demo-employee' \
-  -d '{"sku":"V001","quantity":500,"budget_cents":2500000,"deadline_days":7}'
-# Copy returned id, substitute it below:
-curl -X POST http://127.0.0.1:8000/api/requests/REPLACE_ID/decision \
-  -H 'Content-Type: application/json' -H 'X-API-Key: demo-buyer' \
-  -d '{"action":"approve","reason":"Buyer reviewed recommendation"}'
-```
-Amounts are integer cents; structured request is authoritative. API key auth is a teaching example, not enterprise identity. Keys are shared per role; buyer sees all demo requests, employee sees employee-owned records. Do not expose default demo keys on public internet.
+## Architecture Overview
 
-## Architecture
 ```mermaid
-flowchart TD
-  UI[Employee browser] --> API[FastAPI / Pydantic]
-  API --> Draft[Offline parser or optional Azure LLM draft]
-  Draft --> Review[Employee reviews fields]
-  Review --> I[Inventory specialist / SQL tool]
-  I -->|Stock sufficient or unknown| Finish[Finish]
-  I -->|Shortage| S[Supplier specialist / SQL tool]
-  S --> F[Finance: exact cents and eligibility]
-  F --> P[Policy retrieval: sparse cosine vectors]
-  P --> V[Validation: deterministic gates]
-  V -->|Eligible| A[Pending buyer approval in SQLite]
-  V -->|No compliant option| Block[Blocked]
-  A --> B[Buyer approve or reject]
-  B --> Audit[Audit log / no order]
+flowchart LR
+  U[Users: Employee / Buyer / Finance / Admin] -->|X-API-Key + X-Correlation-ID| API[FastAPI + Pydantic Strict]
+  API --> AUTH[Server-Side RBAC & Key Hash Check]
+  AUTH --> LOG[Structured JSON Logs + Redaction]
+  AUTH --> LLM[Untrusted LLM Draft / Summary<br/>Offline / Ollama / Azure]
+  LLM --> GUARD[Injection Flags + Citation Grounding Gate]
+  AUTH --> GRAPH[LangGraph Controlled Workflow]
+  GRAPH --> TOOLS[Authorized Tool Allow-List<br/>No PO / No Raw SQL Tools]
+  TOOLS --> SQL[(SQLite + SQL-Layer Row/ACL Filters<br/>Exact Integer Cents)]
+  SQL --> GATE[Deterministic Policy Validation<br/>PROC-01 / PROC-02 / PROC-03]
+  GATE -->|Compliant| HUMAN[Pending Buyer Approval<br/>order_created = false]
+  GATE -->|Violation / Shortage Fail| BLOCK[Blocked / No Purchase]
+  SQL --> AUD[(Operational + Auth Audit Logs)]
+  TOOLS --> AUD
 ```
-LangGraph executes a bounded directed graph; each node has a focused role and passes typed state to the next. Human approval is a separate REST transaction (durable DB state), not LangGraph interrupt/checkpointer. No automatic ordering or reservation. All prices and policies are demo snapshots.
 
-## Files
-- app/graph.py: orchestration, LangChain tools, conditional branches, deterministic business checks
-- app/db.py: parameterized SQL, seed data, persistence and transactional state transitions
-- app/rag.py: sparse vectors, similarity rank, retrieved excerpts and policy citations
-- app/llm.py: offline parser, local Ollama `/api/chat` adapter (`_OllamaDraft` + `Decimal` cents conversion + fallback telemetry), optional Azure adapter, and unverified draft summaries
-- app/main.py: endpoints, role checks, audit access and timing logs
-- app/models.py: strict Pydantic request schema
-- app/static/index.html: interactive frontend with model, latency, and fallback telemetry badges; no JavaScript dependencies
-- data/: synthetic CSV and JSON files
-- tests/: API, graph, policy, security and provider mock tests
-- evaluation/: labeled scenarios, retrieval tests, recorded offline run
-- docs/: deployment runbook and interview guide
-- Dockerfile and .github/workflows/ci.yml: container and CI templates
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full LinkedIn-ready diagram and data flow details.
 
-## Next
-Read [Deployment](docs/DEPLOYMENT.md), [Interview guide](docs/INTERVIEW.md), and [Test report](docs/TEST_REPORT.md). Read code and implement one extension yourself before presenting it. Be transparent that this is a personal training project and not previous employer work.
+## Verified Test Results (Offline Mode, Python 3.14.0)
+
+| Check | Command | Measured Result |
+|---|---|---|
+| Full Pytest suite (unit, integration, regression, security) | `python -m pytest -q` | **`82 passed in 1.16s`** (`test_app.py`: 28, `test_evaluation_regression.py`: 28, `test_security.py`: 26) |
+| Automated AI evaluation gate | `python -m evaluation.run --output-json evaluation/latest_offline_report.json --output-md evaluation/reports/eval_report.md` | **`gate_passed: True`** · Business: **`22/22`** · Retrieval Hit@2: **`4/4`** · Security: **`8/8`** · Median latency: **`2.7 ms`** |
+| Business categories | — | `shortage`: `3/3` · `supplier_eligibility`: `8/8` · `sufficient_inventory`: `2/2` · `budget_limit`: `5/5` · `policy_violation`: `4/4` |
+| Frontend JS syntax | `node --check` on `<script>` in `app/static/index.html` | **`JS: OK`** |
+
+> Full expected-vs-actual tables are in [evaluation/reports/eval_report.md](evaluation/reports/eval_report.md) and [docs/TEST_REPORT.md](docs/TEST_REPORT.md). These are synthetic deterministic checks, not live LLM accuracy or production SLA benchmarks.
+
+## Implemented vs Future Improvements
+
+| Implemented (Verified Locally) | Future Enterprise Improvements (Not Implemented) |
+|---|---|
+| Per-user RBAC (Employee, Buyer, Finance, Admin) with SQL + tool enforcement | OIDC / Microsoft Entra ID per-user SSO & JWT verification |
+| SHA-256 hashed demo API keys & constant-time comparison | Managed KMS/Key Vault secrets & passwordless managed identity |
+| Parameterized SQLite queries + non-destructive migrations | Managed PostgreSQL with native Row-Level Security (RLS) & Alembic migrations |
+| Prompt-injection detection & citation-grounding gate | Dedicated prompt-shield service & adversarial red-team benchmarks |
+| Structured JSON logs, secret redaction & `X-Correlation-ID` | OpenTelemetry collector, SIEM export, SLO alerting dashboards |
+| Exact integer-cent arithmetic & mandatory human approval (`order_created: false`) | Idempotency keys, live ERP integration, stock reservation & LangGraph checkpointer |
+| 22-case eval dataset, expected-vs-actual reports, gated CI template | Live-LLM statistical accuracy benchmarks & signed/pinned container releases |
+
+## Project Layout
+- `app/auth.py` — per-user principals, 4-role RBAC matrix, SHA-256 key verification
+- `app/tools.py` — static allow-listed tool execution layer with audit logging
+- `app/security.py` — prompt-injection telemetry, hallucination citation gate, invariants
+- `app/logging_utils.py` — structured JSON formatter, correlation ContextVars, secret redaction
+- `app/db.py` — parameterized SQLite persistence, non-destructive migrations, SQL-layer RBAC
+- `app/graph.py` — deterministic LangGraph workflow with RBAC-gated tool nodes
+- `app/llm.py` — offline / Ollama / Azure adapters with grounding & injection checks
+- `app/rag.py` — sparse cosine retrieval with policy classification ACL filtering
+- `app/main.py` — FastAPI routes, security headers, Finance & Admin governance endpoints
+- `evaluation/` — 22-scenario dataset, runner, JSON & Markdown expected-vs-actual reports
+- `tests/` — `test_app.py`, `test_evaluation_regression.py`, `test_security.py`
+- `.github/workflows/ci.yml` — gated CI/CD pipeline blocking container builds on failure
+
+## Documentation
+- [Architecture Diagram](docs/ARCHITECTURE.md)
+- [API Reference](docs/API.md)
+- [Security & Threat Model](docs/SECURITY.md)
+- [Verification & Test Report](docs/TEST_REPORT.md)
+- [Deployment Runbook](docs/DEPLOYMENT.md)
+- [Interview Guide](docs/INTERVIEW.md)

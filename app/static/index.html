@@ -65,6 +65,7 @@ a{color:#166c61}
   <span id="modelBadge" class="badge">Active model: loading…</span>
   <span id="latencyBadge" class="badge">Inference latency: —</span>
   <span id="fallbackBadge" class="badge ok">Fallback: none</span>
+  <span id="cidBadge" class="badge">Correlation ID: —</span>
 </div>
 
 <div class="layout">
@@ -126,6 +127,24 @@ a{color:#166c61}
   </div>
 </div>
 
+<section class="card" id="financeCard">
+  <h2>Finance Oversight (Read-Only)</h2>
+  <p class="note">Exact integer-cent procurement exposure and supplier cost oversight. Finance cannot approve orders or mutate catalog records.</p>
+  <div class="grid">
+    <div>
+      <label>Finance API key</label>
+      <input id="financeKey" type="password" value="demo-finance">
+    </div>
+    <div style="display:flex;align-items:flex-end;gap:8px">
+      <button id="financeLoad">Load financial summary</button>
+      <button class="secondary" id="financeExport">Export CSV</button>
+    </div>
+  </div>
+  <p id="financeErr" class="err" role="alert"></p>
+  <div id="financeMetrics" class="metrics" style="margin-top:10px"></div>
+  <pre id="financeDetail" style="margin-top:10px">No financial report loaded yet.</pre>
+</section>
+
 <section class="card" id="adminCard">
   <h2>Administrator Management Dashboard</h2>
   <p class="note">Requires separate administrator credential. The LLM cannot modify inventory, suppliers, or policies. All changes persist in SQLite and are recorded in the audit log.</p>
@@ -146,6 +165,8 @@ a{color:#166c61}
     <button class="tab" data-tab="supPanel">Suppliers</button>
     <button class="tab" data-tab="polPanel">Policies &amp; RAG</button>
     <button class="tab" data-tab="audPanel">Admin Audit Log</button>
+    <button class="tab" data-tab="secPanel">Security Audit</button>
+    <button class="tab" data-tab="usrPanel">Users &amp; RBAC</button>
   </div>
 
   <div id="invPanel" class="panel active">
@@ -226,6 +247,16 @@ a{color:#166c61}
     <p class="note">Most recent administrator data modifications (up to 100 events).</p>
     <table id="audTable"></table>
   </div>
+
+  <div id="secPanel" class="panel">
+    <p class="note">Recent authorization and tool-execution allow/deny audit events (up to 100 events).</p>
+    <table id="secTable"></table>
+  </div>
+
+  <div id="usrPanel" class="panel">
+    <p class="note">Server-side per-user RBAC directory (API keys are hashed and never returned).</p>
+    <table id="usrTable"></table>
+  </div>
 </section>
 
 <p><a href="/docs">API documentation</a> · <a href="/health">Health check</a></p>
@@ -246,6 +277,8 @@ async function req(method,path,payload,key){
   const opts={method,headers:{'X-API-Key':key}};
   if(payload!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(payload)}
   const r=await fetch(path,opts);
+  const cid=r.headers.get('x-correlation-id');
+  if(cid)$('cidBadge').textContent='Correlation ID: '+cid;
   const ct=r.headers.get('content-type')||'';
   if(ct.includes('application/json')){
     const d=await r.json();
@@ -295,10 +328,10 @@ function render(d){
   $('approve').disabled=$('reject').disabled=d.status!=='pending_approval';
 }
 function bind(id,fn){$(id).onclick=async()=>{const b=$(id);b.disabled=true;$('error').textContent='';try{await fn()}catch(e){$('error').textContent=e.message}finally{if(id==='approve'||id==='reject'){b.disabled=current?.status!=='pending_approval'}else b.disabled=false}}}
-bind('parse',async()=>{const res=await req('POST','/api/interpret',{text:$('text').value},$('key').value);const {draft}=res;$('sku').value=draft.sku;$('quantity').value=draft.quantity;$('budget').value=draft.budget_cents/100;$('days').value=draft.deadline_days;updateTelemetry(res.mode,res.active_model,res.latency_ms,res.fallback_used,res.fallback_reason);$('interpretMeta').textContent='Review extracted fields before submitting. Model: '+res.active_model+' · '+res.latency_ms.toFixed(1)+' ms'+(res.fallback_used?' · FALLBACK ('+res.fallback_reason+')':'')});
+bind('parse',async()=>{const res=await req('POST','/api/interpret',{text:$('text').value},$('key').value);const {draft}=res;$('sku').value=draft.sku;$('quantity').value=draft.quantity;$('budget').value=draft.budget_cents/100;$('days').value=draft.deadline_days;updateTelemetry(res.mode,res.active_model,res.latency_ms,res.fallback_used,res.fallback_reason);const sec=res.security_flags?.length?' · SECURITY FLAGS: '+res.security_flags.join(', '):'';$('interpretMeta').textContent='Review extracted fields before submitting. Model: '+res.active_model+' · '+res.latency_ms.toFixed(1)+' ms'+(res.fallback_used?' · FALLBACK ('+res.fallback_reason+')':'')+sec});
 bind('run',async()=>{render(await req('POST','/api/requests',{sku:$('sku').value,quantity:Number($('quantity').value),budget_cents:Math.round(Number($('budget').value)*100),deadline_days:Number($('days').value)},$('key').value))});
 for(const action of ['approve','reject'])bind(action,async()=>render(await req('POST','/api/requests/'+current.id+'/decision',{action,reason:$('decisionReason').value},$('buyer').value)));
-bind('lookup',async()=>{const d=await req('POST','/api/policy',{text:$('policy').value},$('key').value);updateTelemetry(d.model_mode||'offline',d.active_model||'extractive-offline',d.latency_ms,d.fallback_used,d.fallback_reason);$('policyMeta').textContent='Model: '+(d.active_model||'extractive-offline')+' · '+(typeof d.latency_ms==='number'?d.latency_ms.toFixed(1)+' ms':'—')+(d.fallback_used?' · FALLBACK ('+(d.fallback_reason||'unavailable')+')':'');let out=d.answer;if(d.unverified_ai_summary)out+='\n\nUnverified AI summary ('+(d.active_model||'model')+'):\n'+d.unverified_ai_summary;if(d.warning)out+='\n\nNote: '+d.warning;$('policyResult').textContent=out});
+bind('lookup',async()=>{const d=await req('POST','/api/policy',{text:$('policy').value},$('key').value);updateTelemetry(d.model_mode||'offline',d.active_model||'extractive-offline',d.latency_ms,d.fallback_used,d.fallback_reason);const sec=d.security_flags?.length?' · SECURITY FLAGS: '+d.security_flags.join(', '):'';$('policyMeta').textContent='Model: '+(d.active_model||'extractive-offline')+' · '+(typeof d.latency_ms==='number'?d.latency_ms.toFixed(1)+' ms':'—')+(d.fallback_used?' · FALLBACK ('+(d.fallback_reason||'unavailable')+')':'')+sec;let out=d.answer;if(d.unverified_ai_summary)out+='\n\nUnverified AI summary ('+(d.active_model||'model')+'):\n'+d.unverified_ai_summary;if(d.warning)out+='\n\nNote: '+d.warning;$('policyResult').textContent=out});
 
 // Tabs
 document.querySelectorAll('.tab').forEach(btn=>{
@@ -361,15 +394,54 @@ function renderAudit(rows){
     const tr=el('tr');tr.append(el('td',a.timestamp),el('td',a.event),el('td',a.request_id),el('td',a.detail));t.append(tr);
   }
 }
+function renderSecurityAudit(rows){
+  const t=$('secTable');t.replaceChildren();
+  const h=el('tr');for(const c of ['Timestamp','User','Role','Action','Resource','Decision','Reason','Correlation ID'])h.append(el('th',c));t.append(h);
+  for(const a of rows){
+    const tr=el('tr');
+    for(const v of [a.timestamp,a.user_id,a.role,a.action,a.resource,a.decision,a.reason,a.correlation_id||'—'])tr.append(el('td',v));
+    t.append(tr);
+  }
+}
+function renderUsers(rows){
+  const t=$('usrTable');t.replaceChildren();
+  const h=el('tr');for(const c of ['User ID','Name','Role','Department','Allowed SKUs','Unapproved Suppliers'])h.append(el('th',c));t.append(h);
+  for(const u of rows){
+    const tr=el('tr');
+    for(const v of [u.user_id,u.display_name,u.role,u.department,u.allowed_skus.join(', '),u.can_view_unapproved?'Yes':'No'])tr.append(el('td',v));
+    t.append(tr);
+  }
+}
 async function loadAdminAll(){
-  const [inv,sup,pol,aud]=await Promise.all([
+  const [inv,sup,pol,aud,sec,usr]=await Promise.all([
     adminReq('GET','/api/admin/products'),
     adminReq('GET','/api/admin/suppliers'),
     adminReq('GET','/api/admin/policies'),
     adminReq('GET','/api/admin/audit?limit=100'),
+    adminReq('GET','/api/admin/security-audit?limit=100'),
+    adminReq('GET','/api/admin/users'),
   ]);
-  renderInventory(inv.products);renderSuppliers(sup.suppliers);renderPolicies(pol);renderAudit(aud.audit);
+  renderInventory(inv.products);renderSuppliers(sup.suppliers);renderPolicies(pol);renderAudit(aud.audit);renderSecurityAudit(sec.audit);renderUsers(usr.users);
 }
+$('financeLoad').onclick=async()=>{
+  $('financeErr').textContent='';
+  try{
+    const s=await req('GET','/api/finance/summary',undefined,$('financeKey').value);
+    const m=$('financeMetrics');m.replaceChildren();
+    for(const [label,value] of [['Pending exposure',money(s.pending_exposure_cents)],['Approved value',money(s.approved_value_cents)],['Auto POs created',String(s.orders_automatically_created)]]){
+      const b=el('div','','metric');b.append(el('small',label),el('strong',value));m.append(b);
+    }
+    $('financeDetail').textContent=JSON.stringify(s,null,2);
+  }catch(e){$('financeErr').textContent=e.message}
+};
+$('financeExport').onclick=async()=>{
+  $('financeErr').textContent='';
+  try{
+    const csvText=await req('GET','/api/finance/export/requests',undefined,$('financeKey').value);
+    const blob=new Blob([csvText],{type:'text/csv;charset=utf-8'});
+    const a=el('a');a.href=URL.createObjectURL(blob);a.download='finance_requests.csv';a.click();URL.revokeObjectURL(a.href);
+  }catch(e){$('financeErr').textContent=e.message}
+};
 adminBind('adminLoad',async()=>{await loadAdminAll();setNotice('Dashboard loaded from SQLite.','')});
 adminBind('pCreate',async()=>{await adminReq('POST','/api/admin/products',{sku:$('pSku').value.trim().toUpperCase(),name:$('pName').value.trim(),stock:Number($('pStock').value)});setNotice('Added product '+$('pSku').value.trim().toUpperCase(),'');await loadAdminAll()});
 adminBind('pUpdate',async()=>{await adminReq('PUT','/api/admin/products/'+encodeURIComponent($('pSku').value.trim().toUpperCase()),{name:$('pName').value.trim(),stock:Number($('pStock').value)});setNotice('Updated product '+$('pSku').value.trim().toUpperCase(),'');await loadAdminAll()});

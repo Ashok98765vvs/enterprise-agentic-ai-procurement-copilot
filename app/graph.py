@@ -1,10 +1,38 @@
-"""LangGraph controlled specialist workflow; tool calls are deterministic.
-The LLM is optional and never decides money, policy or approval."""
+"""LangGraph controlled specialist workflow; tool calls are deterministic and RBAC-gated.
+
+The LLM is optional and never decides money, policy, authorization, or approval.
+No purchase order creation tool exists anywhere in the workflow.
+"""
+from contextvars import ContextVar
 from typing import TypedDict
-from langgraph.graph import StateGraph, START, END
+
 from langchain_core.tools import tool
-from app import db
+from langgraph.graph import END, START, StateGraph
+
+from app.auth import UserPrincipal, system_principal
+from app.logging_utils import current_correlation_id
 from app.rag import retrieve
+from app.security import assert_exact_integer_cents, assert_no_auto_purchase_order
+from app.tools import execute_tool
+
+REQUIRED_POLICY_IDS = {"PROC-01", "PROC-02", "PROC-03"}
+
+# Keep non-serializable principal outside LangGraph state so output stays JSON-safe.
+_active_principal: ContextVar[UserPrincipal | None] = ContextVar(
+    "active_principal", default=None
+)
+_active_correlation_id: ContextVar[str | None] = ContextVar(
+    "active_correlation_id", default=None
+)
+
+
+def _current_principal() -> UserPrincipal:
+    return _active_principal.get() or system_principal("workflow")
+
+
+def _current_cid() -> str:
+    return _active_correlation_id.get() or current_correlation_id()
+
 
 class State(TypedDict, total=False):
     request: dict
@@ -16,75 +44,212 @@ class State(TypedDict, total=False):
     status: str
     trace: list[str]
     reason: str
+    order_created: bool
+    human_approval_required: bool
+    correlation_id: str
+
 
 @tool
 def inventory_tool(sku: str) -> dict | None:
-    """Return synthetic inventory by exact SKU."""
-    return db.inventory(sku)
+    """Return synthetic inventory by exact SKU using RBAC-enforced tool layer."""
+    return execute_tool(
+        "inventory_lookup",
+        {"sku": sku},
+        _current_principal(),
+        correlation_id=_current_cid(),
+    )
+
 
 @tool
 def supplier_tool(sku: str) -> list:
-    """Return synthetic supplier offers by SKU."""
-    return db.suppliers(sku)
+    """Return synthetic supplier offers by SKU using RBAC-enforced tool layer."""
+    return execute_tool(
+        "supplier_lookup",
+        {"sku": sku},
+        _current_principal(),
+        correlation_id=_current_cid(),
+    )
 
-def step(s, name, **updates):
-    return {**updates,"trace":[*s.get("trace",[]),name]}
 
-def inventory_agent(s):
-    r=s["request"]
-    item=inventory_tool.invoke({"sku":r["sku"]})
+def step(s: State, name: str, **updates) -> dict:
+    return {**updates, "trace": [*s.get("trace", []), name]}
+
+
+def inventory_agent(s: State) -> dict:
+    r = s["request"]
+    item = inventory_tool.invoke({"sku": r["sku"]})
     if item is None:
-        return step(s,"inventory",inventory=None,shortage=0,status="blocked",reason="Unknown product")
-    shortage=max(0,r["quantity"]-item["stock"])
-    return step(s,"inventory",inventory=item,shortage=shortage)
+        return step(
+            s,
+            "inventory",
+            inventory=None,
+            shortage=0,
+            status="blocked",
+            reason="Unknown product",
+            order_created=False,
+            human_approval_required=False,
+        )
+    shortage = max(0, r["quantity"] - item["stock"])
+    return step(s, "inventory", inventory=item, shortage=shortage)
 
-def route_inventory(s):
-    return "finish" if s.get("inventory") is None or s["shortage"]==0 else "supplier"
 
-def supplier_agent(s):
-    offers=supplier_tool.invoke({"sku":s["request"]["sku"]})
-    return step(s,"supplier",candidates=offers)
+def route_inventory(s: State) -> str:
+    return "finish" if s.get("inventory") is None or s["shortage"] == 0 else "supplier"
 
-def finance_agent(s):
-    r=s["request"]; n=s["shortage"]
-    candidates=[]
+
+def supplier_agent(s: State) -> dict:
+    offers = supplier_tool.invoke({"sku": s["request"]["sku"]})
+    return step(s, "supplier", candidates=offers)
+
+
+def finance_agent(s: State) -> dict:
+    r = s["request"]
+    n = s["shortage"]
+    budget_cents = assert_exact_integer_cents(r["budget_cents"], "budget_cents")
+    candidates = []
     for o in s["candidates"]:
-        cost=o["unit_cents"]*n
-        reasons=[]
-        if not o["approved"]: reasons.append("unapproved supplier")
-        if o["capacity"]<n: reasons.append("capacity")
-        if o["lead_days"]>r["deadline_days"]: reasons.append("delivery")
-        if cost>r["budget_cents"]: reasons.append("budget")
-        candidates.append({**o,"total_cents":cost,"eligible":not reasons,"exclusions":reasons})
-    eligible=sorted((o for o in candidates if o["eligible"]),key=lambda x:(x["total_cents"],x["lead_days"],x["supplier"]))
-    return step(s,"finance",candidates=candidates,recommendation=eligible[0] if eligible else None)
+        unit_cents = assert_exact_integer_cents(o["unit_cents"], "unit_cents")
+        cost = unit_cents * n  # Exact integer-cent multiplication (never float)
+        reasons = []
+        if not o["approved"]:
+            reasons.append("unapproved supplier")
+        if o["capacity"] < n:
+            reasons.append("capacity")
+        if o["lead_days"] > r["deadline_days"]:
+            reasons.append("delivery")
+        if cost > budget_cents:
+            reasons.append("budget")
+        candidates.append(
+            {**o, "total_cents": cost, "eligible": not reasons, "exclusions": reasons}
+        )
+    eligible = sorted(
+        (o for o in candidates if o["eligible"]),
+        key=lambda x: (x["total_cents"], x["lead_days"], x["supplier"]),
+    )
+    return step(
+        s,
+        "finance",
+        candidates=candidates,
+        recommendation=eligible[0] if eligible else None,
+    )
 
-def policy_agent(s):
-    sources=retrieve("procurement purchase approved suppliers budget human approval inventory shortage",4)
-    return step(s,"policy_retrieval",citations=sources)
 
-def validate(s):
-    r=s["request"]; choice=s.get("recommendation")
-    ids={d["id"] for d in s.get("citations",[])}
-    required={"PROC-01","PROC-02","PROC-03"}
-    safe=choice and choice["approved"] and choice["capacity"]>=s["shortage"] and choice["lead_days"]<=r["deadline_days"] and choice["total_cents"]==choice["unit_cents"]*s["shortage"] and choice["total_cents"]<=r["budget_cents"] and required<=ids
-    return step(s,"validation",status="pending_approval" if safe else "blocked",
-                recommendation=choice if safe else None,
-                reason="Buyer approval required; no order created" if safe else "No compliant offer or missing policy evidence")
+def policy_agent(s: State) -> dict:
+    principal = _current_principal()
+    cid = _current_cid()
+    # Record authorized policy lookup through the audited tool layer.
+    execute_tool("policy_lookup", {}, principal, correlation_id=cid)
+    sources = retrieve(
+        "procurement purchase approved suppliers budget human approval inventory shortage",
+        4,
+        principal=principal,
+    )
+    return step(s, "policy_retrieval", citations=sources)
 
-def finish(s):
+
+def validate(s: State) -> dict:
+    r = s["request"]
+    choice = s.get("recommendation")
+    citations = s.get("citations", [])
+    ids = {d["id"] for d in citations}
+    # Confirm retrieved citations match authoritative SQL records visible to caller.
+    authoritative_ids = {
+        p["id"] for p in execute_tool("policy_lookup", {}, _current_principal(), correlation_id=_current_cid())
+    }
+    citations_grounded = ids <= authoritative_ids
+
+    safe = bool(
+        choice
+        and choice["approved"]
+        and choice["capacity"] >= s["shortage"]
+        and choice["lead_days"] <= r["deadline_days"]
+        and type(choice["unit_cents"]) is int
+        and type(choice["total_cents"]) is int
+        and choice["total_cents"] == choice["unit_cents"] * s["shortage"]
+        and choice["total_cents"] <= r["budget_cents"]
+        and REQUIRED_POLICY_IDS <= ids
+        and citations_grounded
+    )
+    output = step(
+        s,
+        "validation",
+        status="pending_approval" if safe else "blocked",
+        recommendation=choice if safe else None,
+        reason=(
+            "Buyer approval required; no order created"
+            if safe
+            else "No compliant offer or missing policy evidence"
+        ),
+        order_created=False,
+        human_approval_required=safe,
+    )
+    assert_no_auto_purchase_order(output)
+    return output
+
+
+def finish(s: State) -> dict:
     if s.get("inventory") is None:
-        return step(s,"finish")
-    return step(s,"finish",status="no_purchase",reason="Inventory sufficient",recommendation=None)
+        return step(s, "finish", order_created=False, human_approval_required=False)
+    return step(
+        s,
+        "finish",
+        status="no_purchase",
+        reason="Inventory sufficient",
+        recommendation=None,
+        order_created=False,
+        human_approval_required=False,
+    )
 
-builder=StateGraph(State)
-for name,fn in [("inventory",inventory_agent),("supplier",supplier_agent),("finance",finance_agent),("policy",policy_agent),("validate",validate),("finish",finish)]:
-    builder.add_node(name,fn)
-builder.add_edge(START,"inventory")
-builder.add_conditional_edges("inventory",route_inventory,{"finish":"finish","supplier":"supplier"})
-for a,b in [("supplier","finance"),("finance","policy"),("policy","validate"),("validate",END),("finish",END)]:
-    builder.add_edge(a,b)
-workflow=builder.compile()
 
-def run(request):
-    return workflow.invoke({"request":request.model_dump(),"trace":[]},config={"recursion_limit":12})
+builder = StateGraph(State)
+for name, fn in [
+    ("inventory", inventory_agent),
+    ("supplier", supplier_agent),
+    ("finance", finance_agent),
+    ("policy", policy_agent),
+    ("validate", validate),
+    ("finish", finish),
+]:
+    builder.add_node(name, fn)
+builder.add_edge(START, "inventory")
+builder.add_conditional_edges(
+    "inventory", route_inventory, {"finish": "finish", "supplier": "supplier"}
+)
+for a, b in [
+    ("supplier", "finance"),
+    ("finance", "policy"),
+    ("policy", "validate"),
+    ("validate", END),
+    ("finish", END),
+]:
+    builder.add_edge(a, b)
+workflow = builder.compile()
+
+
+def run(
+    request,
+    *,
+    principal: UserPrincipal | None = None,
+    correlation_id: str | None = None,
+) -> dict:
+    resolved_principal = principal or system_principal("workflow")
+    resolved_cid = correlation_id or current_correlation_id()
+    p_tok = _active_principal.set(resolved_principal)
+    c_tok = _active_correlation_id.set(resolved_cid)
+    try:
+        result = workflow.invoke(
+            {
+                "request": request.model_dump(),
+                "trace": [],
+                "order_created": False,
+                "correlation_id": resolved_cid,
+            },
+            config={"recursion_limit": 12},
+        )
+        result["order_created"] = False
+        result["correlation_id"] = resolved_cid
+        assert_no_auto_purchase_order(result)
+        return result
+    finally:
+        _active_principal.reset(p_tok)
+        _active_correlation_id.reset(c_tok)

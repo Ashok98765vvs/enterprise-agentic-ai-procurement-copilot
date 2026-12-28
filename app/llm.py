@@ -1,8 +1,13 @@
 """Model adapters (offline deterministic, local Ollama, optional Azure OpenAI v1).
 
 The LLM is strictly an untrusted draft/summary layer. Financial calculations,
-inventory checks, supplier eligibility, RAG validation, and approval remain
-deterministic.
+inventory checks, supplier eligibility, authorization, RAG validation, and
+approval remain deterministic.
+
+Defense-in-depth checks:
+- Prompt-injection telemetry flags suspicious patterns (never sole control).
+- Grounded-citation verification rejects fabricated [POLICY-ID] references.
+- Strict Pydantic validation rejects extra/injected fields and bad types.
 """
 import csv
 import json
@@ -12,10 +17,14 @@ import re
 import sqlite3
 import time
 from decimal import Decimal
+
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
-from app.models import Request
+
 from app import db
+from app.auth import UserPrincipal
+from app.models import Request
+from app.security import detect_prompt_injection, verify_grounded_citations
 
 log = logging.getLogger("copilot.llm")
 
@@ -23,13 +32,16 @@ DEFAULT_OLLAMA_BASE_URL = "http://host.docker.internal:11434"
 DEFAULT_OLLAMA_MODEL = "qwen2.5:3b"
 DEFAULT_OLLAMA_TIMEOUT = 60.0
 
+
 class _OllamaDraft(BaseModel):
     """Schema for untrusted LLM extraction; money stays in USD so Python Decimal handles cents."""
+
     model_config = ConfigDict(extra="forbid")
     sku: str = Field(pattern=r"^[A-Z][0-9]{3}$")
     quantity: int = Field(gt=0, le=1000000, strict=True)
     budget_usd: float = Field(ge=0, le=1000000000)
     deadline_days: int = Field(gt=0, le=365, strict=True)
+
 
 EXTRACT_SYSTEM_PROMPT = (
     "Extract a procurement draft as JSON matching the schema with fields: "
@@ -89,22 +101,27 @@ def model_info() -> dict:
 
 def _extract_json(raw: str) -> dict:
     text = raw.strip()
-    fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, flags=re.DOTALL | re.IGNORECASE)
+    fenced = re.match(
+        r"^```(?:json)?\s*(.*?)\s*```$", text, flags=re.DOTALL | re.IGNORECASE
+    )
     if fenced:
         text = fenced.group(1).strip()
     return json.loads(text)
 
 
-def _catalog_products() -> list[dict]:
-    """Load current catalog dynamically from SQLite; fallback to CSV if DB uninitialized."""
+def _catalog_products(principal: UserPrincipal | None = None) -> list[dict]:
+    """Load catalog scoped to the requesting principal; fallback to CSV if DB uninitialized."""
     try:
-        rows = db.all_inventory()
-        if rows:
+        rows = db.all_inventory(principal=principal)
+        if rows or principal is not None:
             return rows
     except sqlite3.OperationalError:
         pass
     with (db.DATA / "inventory.csv").open() as f:
-        return list(csv.DictReader(f))
+        rows = list(csv.DictReader(f))
+    if principal is not None and principal.allowed_skus is not None:
+        return [r for r in rows if r["sku"] in principal.allowed_skus]
+    return rows
 
 
 def _build_extract_prompt(products: list[dict], *, usd: bool) -> str:
@@ -126,21 +143,21 @@ def _build_extract_prompt(products: list[dict], *, usd: bool) -> str:
     )
 
 
-def offline_parse(text):
+def offline_parse(text: str, principal: UserPrincipal | None = None) -> Request:
     # Narrow grammar intentionally rejects ambiguous/missing input.
-    text = text.lower()
-    products = _catalog_products()
+    lower = text.lower()
+    products = _catalog_products(principal=principal)
     matches = [
         p
         for p in products
-        if re.search(r"\b" + re.escape(p["sku"].lower()) + r"\b", text)
-        or re.search(r"\b" + re.escape(p["name"].lower().rstrip("s")) + r"s?\b", text)
+        if re.search(r"\b" + re.escape(p["sku"].lower()) + r"\b", lower)
+        or re.search(r"\b" + re.escape(p["name"].lower().rstrip("s")) + r"s?\b", lower)
     ]
-    quantity = re.findall(r"\b(?:need|buy|request)\s+(\d+)\b", text)
+    quantity = re.findall(r"\b(?:need|buy|request)\s+(\d+)\b", lower)
     budget = re.findall(
-        r"\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d,]|\.\d)", text
+        r"\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d,]|\.\d)", lower
     )
-    days = re.findall(r"\b(\d+)\s+days?\b", text)
+    days = re.findall(r"\b(\d+)\s+days?\b", lower)
     if not (len(matches) == len(quantity) == len(budget) == len(days) == 1):
         raise ValueError(
             "Specify one product, quantity, budget ($), and deadline in days, or use the form."
@@ -173,7 +190,7 @@ def ollama_chat(messages: list[dict], json_schema: dict | None = None) -> str:
     return data["message"]["content"]
 
 
-def azure_chat(messages):
+def azure_chat(messages: list[dict]) -> str:
     base = os.environ["AZURE_OPENAI_BASE_URL"].rstrip("/")
     if not base.startswith("https://") or not base.endswith("/openai/v1"):
         raise ValueError("Expected HTTPS Azure OpenAI /openai/v1 endpoint")
@@ -187,14 +204,24 @@ def azure_chat(messages):
     return response.json()["choices"][0]["message"]["content"]
 
 
-def interpret_with_meta(text: str) -> dict:
+def interpret_with_meta(
+    text: str,
+    *,
+    principal: UserPrincipal | None = None,
+) -> dict:
     mode = model_mode()
     started = time.perf_counter()
+    security_flags = detect_prompt_injection(text)
+    if security_flags:
+        log.warning(
+            "Prompt injection pattern detected in interpret input",
+            extra={"fields": {"event": "prompt_injection_flagged", "flags": security_flags}},
+        )
 
     if mode == "ollama":
         model_name = ollama_model()
         try:
-            prompt = _build_extract_prompt(_catalog_products(), usd=True)
+            prompt = _build_extract_prompt(_catalog_products(principal=principal), usd=True)
             raw = ollama_chat(
                 [
                     {"role": "system", "content": prompt},
@@ -203,13 +230,17 @@ def interpret_with_meta(text: str) -> dict:
                 json_schema=_OllamaDraft.model_json_schema(),
             )
             extracted = _OllamaDraft.model_validate(_extract_json(raw))
-            budget_cents = int((Decimal(str(extracted.budget_usd)) * 100).to_integral_exact())
+            budget_cents = int(
+                (Decimal(str(extracted.budget_usd)) * 100).to_integral_exact()
+            )
             draft = Request(
                 sku=extracted.sku,
                 quantity=extracted.quantity,
                 budget_cents=budget_cents,
                 deadline_days=extracted.deadline_days,
             )
+            if principal is not None:
+                principal.require_sku(draft.sku)
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
             return {
                 "draft": draft,
@@ -218,11 +249,15 @@ def interpret_with_meta(text: str) -> dict:
                 "latency_ms": latency_ms,
                 "fallback_used": False,
                 "fallback_reason": None,
+                "security_flags": security_flags,
             }
         except Exception as exc:
-            log.warning("Ollama interpret failed (%s); falling back to offline parser", type(exc).__name__)
+            log.warning(
+                "Ollama interpret failed (%s); falling back to offline parser",
+                type(exc).__name__,
+            )
             fallback_reason = f"Ollama unavailable or invalid output ({type(exc).__name__}); used offline parser."
-            draft = offline_parse(text)
+            draft = offline_parse(text, principal=principal)
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
             return {
                 "draft": draft,
@@ -231,20 +266,24 @@ def interpret_with_meta(text: str) -> dict:
                 "latency_ms": latency_ms,
                 "fallback_used": True,
                 "fallback_reason": fallback_reason,
+                "security_flags": security_flags,
             }
 
     if mode == "azure":
-        # LLM makes an UNTRUSTED draft only; user must review structured fields.
         raw = azure_chat(
             [
                 {
                     "role": "system",
-                    "content": _build_extract_prompt(_catalog_products(), usd=False),
+                    "content": _build_extract_prompt(
+                        _catalog_products(principal=principal), usd=False
+                    ),
                 },
                 {"role": "user", "content": text},
             ]
         )
         draft = Request.model_validate(_extract_json(raw))
+        if principal is not None:
+            principal.require_sku(draft.sku)
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
         return {
             "draft": draft,
@@ -253,9 +292,10 @@ def interpret_with_meta(text: str) -> dict:
             "latency_ms": latency_ms,
             "fallback_used": False,
             "fallback_reason": None,
+            "security_flags": security_flags,
         }
 
-    draft = offline_parse(text)
+    draft = offline_parse(text, principal=principal)
     latency_ms = round((time.perf_counter() - started) * 1000, 1)
     return {
         "draft": draft,
@@ -264,15 +304,57 @@ def interpret_with_meta(text: str) -> dict:
         "latency_ms": latency_ms,
         "fallback_used": False,
         "fallback_reason": None,
+        "security_flags": security_flags,
     }
 
 
-def interpret(text):
-    return interpret_with_meta(text)["draft"]
+def interpret(text: str, *, principal: UserPrincipal | None = None) -> Request:
+    return interpret_with_meta(text, principal=principal)["draft"]
+
+
+def _apply_grounding_gate(
+    summary: str | None,
+    sources: list[dict],
+    base_meta: dict,
+) -> dict:
+    check = verify_grounded_citations(summary, sources)
+    if not check["grounded"]:
+        log.warning(
+            "Hallucinated policy citation blocked",
+            extra={
+                "fields": {
+                    "event": "hallucination_blocked",
+                    "hallucinated_ids": check["hallucinated_ids"],
+                }
+            },
+        )
+        return {
+            **base_meta,
+            "summary": None,
+            "active_model": "extractive-offline",
+            "fallback_used": True,
+            "fallback_reason": f"Unverified policy citation(s) blocked: {', '.join(check['hallucinated_ids'])}",
+            "warning": "Model output cited unverified policy IDs; showing authoritative excerpts only.",
+            "hallucination_blocked": True,
+            "hallucinated_citations": check["hallucinated_ids"],
+        }
+    return {
+        **base_meta,
+        "summary": summary,
+        "hallucination_blocked": False,
+        "hallucinated_citations": [],
+    }
 
 
 def grounded_draft_with_meta(query: str, sources: list[dict]) -> dict:
     mode = model_mode()
+    security_flags = detect_prompt_injection(query)
+    if security_flags:
+        log.warning(
+            "Prompt injection pattern detected in policy query",
+            extra={"fields": {"event": "prompt_injection_flagged", "flags": security_flags}},
+        )
+
     if mode == "offline" or not sources:
         return {
             "summary": None,
@@ -282,6 +364,9 @@ def grounded_draft_with_meta(query: str, sources: list[dict]) -> dict:
             "fallback_used": False,
             "fallback_reason": None,
             "warning": None,
+            "security_flags": security_flags,
+            "hallucination_blocked": False,
+            "hallucinated_citations": [],
         }
 
     started = time.perf_counter()
@@ -300,18 +385,25 @@ def grounded_draft_with_meta(query: str, sources: list[dict]) -> dict:
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
             if not summary:
                 raise ValueError("Empty summary from Ollama")
-            return {
-                "summary": summary,
-                "mode": "ollama",
-                "active_model": model_name,
-                "latency_ms": latency_ms,
-                "fallback_used": False,
-                "fallback_reason": None,
-                "warning": None,
-            }
+            return _apply_grounding_gate(
+                summary,
+                sources,
+                {
+                    "mode": "ollama",
+                    "active_model": model_name,
+                    "latency_ms": latency_ms,
+                    "fallback_used": False,
+                    "fallback_reason": None,
+                    "warning": None,
+                    "security_flags": security_flags,
+                },
+            )
         except Exception as exc:
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
-            log.warning("Ollama summary failed (%s); falling back to extractive excerpts", type(exc).__name__)
+            log.warning(
+                "Ollama summary failed (%s); falling back to extractive excerpts",
+                type(exc).__name__,
+            )
             return {
                 "summary": None,
                 "mode": "ollama",
@@ -320,9 +412,11 @@ def grounded_draft_with_meta(query: str, sources: list[dict]) -> dict:
                 "fallback_used": True,
                 "fallback_reason": f"Ollama unavailable or invalid summary ({type(exc).__name__})",
                 "warning": "Ollama unavailable; showing retrieved source excerpts only.",
+                "security_flags": security_flags,
+                "hallucination_blocked": False,
+                "hallucinated_citations": [],
             }
 
-    # Azure mode: untrusted generated summary shown separately; source excerpts remain authoritative.
     try:
         summary = azure_chat(
             [
@@ -337,15 +431,19 @@ def grounded_draft_with_meta(query: str, sources: list[dict]) -> dict:
             ]
         )
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
-        return {
-            "summary": summary,
-            "mode": "azure",
-            "active_model": os.getenv("AZURE_OPENAI_DEPLOYMENT", "azure"),
-            "latency_ms": latency_ms,
-            "fallback_used": False,
-            "fallback_reason": None,
-            "warning": None,
-        }
+        return _apply_grounding_gate(
+            summary,
+            sources,
+            {
+                "mode": "azure",
+                "active_model": os.getenv("AZURE_OPENAI_DEPLOYMENT", "azure"),
+                "latency_ms": latency_ms,
+                "fallback_used": False,
+                "fallback_reason": None,
+                "warning": None,
+                "security_flags": security_flags,
+            },
+        )
     except Exception as exc:
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
         return {
@@ -356,8 +454,11 @@ def grounded_draft_with_meta(query: str, sources: list[dict]) -> dict:
             "fallback_used": True,
             "fallback_reason": f"Model unavailable ({type(exc).__name__})",
             "warning": "Model unavailable; showing retrieved source excerpts only.",
+            "security_flags": security_flags,
+            "hallucination_blocked": False,
+            "hallucinated_citations": [],
         }
 
 
-def grounded_draft(query, sources):
+def grounded_draft(query: str, sources: list[dict]) -> str | None:
     return grounded_draft_with_meta(query, sources)["summary"]

@@ -1,16 +1,72 @@
-name: Verify portfolio
-on: [push, pull_request]
+name: CI/CD Quality & Security Gate
+
+on:
+  push:
+  pull_request:
+
 permissions:
   contents: read
+
 jobs:
-  test:
+  unit-and-regression-tests:
+    name: Unit & Regression Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q
-      - run: python -m evaluation.run
-      - run: docker build -t procurement-copilot:test .
+      - name: Install dev dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run unit, API, and regression tests
+        run: python -m pytest tests/test_app.py tests/test_evaluation_regression.py -v --tb=short
+
+  security-tests:
+    name: RBAC, Injection & Security Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dev dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run security, SQLi, RBAC, prompt-injection & hallucination tests
+        run: python -m pytest tests/test_security.py -v --tb=short
+
+  ai-evaluation-gate:
+    name: AI Policy & Evaluation Report Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dev dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run evaluation suite (fails build on any critical policy/security failure)
+        run: |
+          python -m evaluation.run \
+            --output-json evaluation/reports/eval_report.json \
+            --output-md evaluation/reports/eval_report.md
+      - name: Upload evaluation report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-report
+          path: evaluation/reports/
+
+  build-container:
+    name: Build Container (Gated on All Checks)
+    needs: [unit-and-regression-tests, security-tests, ai-evaluation-gate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image only after tests, security, and eval gates pass
+        run: docker build -t procurement-copilot:ci .
+      - name: Verify container imports and offline health check
+        run: |
+          docker run -d --name ci-smoke -p 127.0.0.1:8000:8000 procurement-copilot:ci
+          sleep 3
+          curl -sf http://127.0.0.1:8000/health
+          docker rm -f ci-smoke

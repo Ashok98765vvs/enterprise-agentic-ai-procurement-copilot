@@ -1,5 +1,6 @@
-from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 def _strip_nonempty(value: str) -> str:
@@ -7,6 +8,9 @@ def _strip_nonempty(value: str) -> str:
     if not cleaned:
         raise ValueError("Value must not be blank")
     return cleaned
+
+
+PolicyClassification = Literal["public", "procurement", "finance", "internal"]
 
 
 class Request(BaseModel):
@@ -18,10 +22,12 @@ class Request(BaseModel):
 
 
 class TextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=5, max_length=1000)
 
 
 class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     action: Literal["approve", "reject"]
     reason: str = Field(min_length=3, max_length=500)
 
@@ -77,6 +83,7 @@ class PolicyCreate(BaseModel):
     id: str = Field(pattern=r"^[A-Z]{2,8}-[0-9]{2,4}$")
     title: str = Field(min_length=2, max_length=120)
     text: str = Field(min_length=10, max_length=2000)
+    classification: PolicyClassification = "public"
 
     @field_validator("title", "text")
     @classmethod
@@ -88,6 +95,7 @@ class PolicyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=2, max_length=120)
     text: str = Field(min_length=10, max_length=2000)
+    classification: PolicyClassification | None = None
 
     @field_validator("title", "text")
     @classmethod

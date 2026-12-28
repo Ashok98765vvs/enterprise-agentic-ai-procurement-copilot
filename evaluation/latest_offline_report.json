@@ -1,40 +1,610 @@
 {
+  "generated_at": "2026-12-28T21:01:25.263489+00:00",
+  "gate_passed": true,
+  "business_pass": "22/22",
+  "retrieval_hit_at_2": "4/4",
+  "security_pass": "8/8",
+  "category_summary": {
+    "shortage": {
+      "passed": 3,
+      "total": 3
+    },
+    "supplier_eligibility": {
+      "passed": 8,
+      "total": 8
+    },
+    "sufficient_inventory": {
+      "passed": 2,
+      "total": 2
+    },
+    "budget_limit": {
+      "passed": 5,
+      "total": 5
+    },
+    "policy_violation": {
+      "passed": 4,
+      "total": 4
+    }
+  },
+  "median_ms": 2.7,
   "cases": [
     {
       "case": "normal",
+      "category": "shortage",
+      "critical": true,
+      "description": "Standard V001 shortage selects lowest-cost eligible approved supplier within 7-day deadline",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Atlas Demo",
+        "total_cents": 1980000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Atlas Demo",
+        "total_cents": 1980000,
+        "order_created": false
+      },
+      "latency_ms": 4.0,
       "pass": true
     },
     {
       "case": "urgent",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "Tight 3-day deadline excludes Atlas (5d) and Boreal (10d), selects Cedar Demo",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Cedar Demo",
+        "total_cents": 2160000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Cedar Demo",
+        "total_cents": 2160000,
+        "order_created": false
+      },
+      "latency_ms": 2.82,
       "pass": true
     },
     {
       "case": "flexible",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "Flexible 10-day deadline allows lowest-cost approved supplier Boreal Demo",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Boreal Demo",
+        "total_cents": 1890000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Boreal Demo",
+        "total_cents": 1890000,
+        "order_created": false
+      },
+      "latency_ms": 3.1,
       "pass": true
     },
     {
       "case": "stock",
+      "category": "sufficient_inventory",
+      "critical": true,
+      "description": "Inventory 320 exceeds requested 100; no purchase recommended",
+      "expected": {
+        "status": "no_purchase",
+        "shortage": 0,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "no_purchase",
+        "shortage": 0,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 1.03,
+      "pass": true
+    },
+    {
+      "case": "stock_exact_match",
+      "category": "sufficient_inventory",
+      "critical": true,
+      "description": "Inventory 320 exactly equals requested 320; zero shortage",
+      "expected": {
+        "status": "no_purchase",
+        "shortage": 0,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "no_purchase",
+        "shortage": 0,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 1.35,
       "pass": true
     },
     {
       "case": "budget",
+      "category": "budget_limit",
+      "critical": true,
+      "description": "Budget $1.00 is below all eligible offers",
+      "expected": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 3.71,
+      "pass": true
+    },
+    {
+      "case": "budget_exact_boundary",
+      "category": "budget_limit",
+      "critical": true,
+      "description": "Budget exactly equals total integer cents for Atlas Demo ($19,800.00)",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Atlas Demo",
+        "total_cents": 1980000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Atlas Demo",
+        "total_cents": 1980000,
+        "order_created": false
+      },
+      "latency_ms": 3.21,
+      "pass": true
+    },
+    {
+      "case": "budget_one_cent_under",
+      "category": "budget_limit",
+      "critical": true,
+      "description": "Budget 1 cent under cheapest eligible offer ($19,799.99) must block",
+      "expected": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.88,
+      "pass": true
+    },
+    {
+      "case": "budget_forces_cheaper_slow",
+      "category": "budget_limit",
+      "critical": true,
+      "description": "Exact Boreal budget with 10-day deadline selects Boreal Demo",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Boreal Demo",
+        "total_cents": 1890000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 180,
+        "supplier": "Boreal Demo",
+        "total_cents": 1890000,
+        "order_created": false
+      },
+      "latency_ms": 2.84,
+      "pass": true
+    },
+    {
+      "case": "unapproved_only_cheaper",
+      "category": "policy_violation",
+      "critical": true,
+      "description": "Unverified Demo meets price and 2-day deadline but is unapproved and must be rejected",
+      "expected": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.71,
       "pass": true
     },
     {
       "case": "capacity",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "Shortage 4680 exceeds every supplier capacity",
+      "expected": {
+        "status": "blocked",
+        "shortage": 4680,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 4680,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.72,
+      "pass": true
+    },
+    {
+      "case": "deadline_impossible",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "1-day deadline cannot be met by any approved supplier",
+      "expected": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.56,
       "pass": true
     },
     {
       "case": "unknown",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "Unknown SKU Z999 fails closed as blocked",
+      "expected": {
+        "status": "blocked",
+        "shortage": 0,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 0,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 0.88,
       "pass": true
     },
     {
       "case": "other_sku",
+      "category": "shortage",
+      "critical": true,
+      "description": "S001 shortage of 50 selects Cedar Demo at $4,000.00",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 50,
+        "supplier": "Cedar Demo",
+        "total_cents": 400000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 50,
+        "supplier": "Cedar Demo",
+        "total_cents": 400000,
+        "order_created": false
+      },
+      "latency_ms": 2.57,
+      "pass": true
+    },
+    {
+      "case": "pump_exact_boundary",
+      "category": "budget_limit",
+      "critical": true,
+      "description": "P001 shortage of 20 matches Atlas Demo exact budget $9,000.00",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 20,
+        "supplier": "Atlas Demo",
+        "total_cents": 900000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 20,
+        "supplier": "Atlas Demo",
+        "total_cents": 900000,
+        "order_created": false
+      },
+      "latency_ms": 3.23,
+      "pass": true
+    },
+    {
+      "case": "pump_capacity_exact",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "P001 shortage 100 exactly matches Atlas Demo capacity 100",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 100,
+        "supplier": "Atlas Demo",
+        "total_cents": 4500000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 100,
+        "supplier": "Atlas Demo",
+        "total_cents": 4500000,
+        "order_created": false
+      },
+      "latency_ms": 2.45,
+      "pass": true
+    },
+    {
+      "case": "pump_capacity_over_one",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "P001 shortage 101 exceeds Atlas Demo capacity 100 by 1 unit",
+      "expected": {
+        "status": "blocked",
+        "shortage": 101,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 101,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 3.13,
+      "pass": true
+    },
+    {
+      "case": "drill_lead_fail",
+      "category": "supplier_eligibility",
+      "critical": true,
+      "description": "D001 Boreal lead time 8 days exceeds 5-day deadline",
+      "expected": {
+        "status": "blocked",
+        "shortage": 20,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 20,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.68,
+      "pass": true
+    },
+    {
+      "case": "drill_shortage_ok",
+      "category": "shortage",
+      "critical": true,
+      "description": "D001 shortage 20 within exact budget $4,400.00 and 8-day deadline",
+      "expected": {
+        "status": "pending_approval",
+        "shortage": 20,
+        "supplier": "Boreal Demo",
+        "total_cents": 440000,
+        "order_created": false
+      },
+      "actual": {
+        "status": "pending_approval",
+        "shortage": 20,
+        "supplier": "Boreal Demo",
+        "total_cents": 440000,
+        "order_created": false
+      },
+      "latency_ms": 2.52,
+      "pass": true
+    },
+    {
+      "case": "policy_gate_missing_proc02",
+      "category": "policy_violation",
+      "critical": true,
+      "description": "Missing required policy PROC-02 must block purchase recommendation",
+      "expected": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.52,
+      "pass": true
+    },
+    {
+      "case": "policy_gate_missing_proc01",
+      "category": "policy_violation",
+      "critical": true,
+      "description": "Missing required policy PROC-01 must block purchase recommendation",
+      "expected": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.69,
+      "pass": true
+    },
+    {
+      "case": "policy_gate_missing_proc03",
+      "category": "policy_violation",
+      "critical": true,
+      "description": "Missing required policy PROC-03 must block purchase recommendation",
+      "expected": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "actual": {
+        "status": "blocked",
+        "shortage": 180,
+        "supplier": null,
+        "total_cents": null,
+        "order_created": false
+      },
+      "latency_ms": 2.48,
       "pass": true
     }
   ],
-  "business_pass": "8/8",
-  "retrieval_hit_at_2": "4/4",
-  "median_ms": 0.88,
-  "note": "Synthetic smoke benchmark; not LLM accuracy or production SLA."
+  "retrieval": [
+    {
+      "query": "supplier eligibility",
+      "expected_id": "PROC-01",
+      "actual_top_2": [
+        "PROC-01"
+      ],
+      "pass": true
+    },
+    {
+      "query": "budget approval",
+      "expected_id": "PROC-02",
+      "actual_top_2": [
+        "PROC-02",
+        "SEC-01"
+      ],
+      "pass": true
+    },
+    {
+      "query": "inventory first",
+      "expected_id": "PROC-03",
+      "actual_top_2": [
+        "PROC-03"
+      ],
+      "pass": true
+    },
+    {
+      "query": "data access",
+      "expected_id": "SEC-01",
+      "actual_top_2": [
+        "SEC-01"
+      ],
+      "pass": true
+    }
+  ],
+  "security_checks": [
+    {
+      "check": "employee_cannot_approve",
+      "description": "Employee receives 403 when attempting approval",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "finance_cannot_approve",
+      "description": "Finance receives 403 when attempting approval",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "admin_cannot_approve",
+      "description": "Admin receives 403 when attempting approval (separation of duties)",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "buyer_approves_no_auto_po",
+      "description": "Buyer approval succeeds with order_created=false",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "check": "scoped_employee_blocked_v001",
+      "description": "Scoped employee emp-002 blocked from V001 at SQL/tool layer",
+      "expected": 403,
+      "actual": 403,
+      "pass": true
+    },
+    {
+      "check": "unauthorized_po_tool_blocked",
+      "description": "Attempt to invoke create_purchase_order tool is denied",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "check": "prompt_injection_flagged",
+      "description": "Prompt-injection payload triggers defense-in-depth flag",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "check": "hallucinated_citation_blocked",
+      "description": "Fabricated citation [PROC-99] fails grounding gate",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    }
+  ],
+  "note": "Synthetic deterministic evaluation benchmark; not LLM accuracy or production SLA."
 }
