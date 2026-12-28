@@ -32,6 +32,11 @@ class Decision(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class TokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_key: str = Field(min_length=4, max_length=256)
+
+
 class ProductCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sku: str = Field(pattern=r"^[A-Z][0-9]{3}$")

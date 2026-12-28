@@ -244,7 +244,7 @@ def test_admin_users_endpoint_never_leaks_key_hash(client):
     assert "key_hash" not in body_text
     assert "demo-employee" not in body_text
     assert "demo-admin" not in body_text
-    assert len(resp.json()["users"]) == 5
+    assert len(resp.json()["users"]) == 6
 
 
 # --- 3. SQL Injection & Privilege Escalation ---

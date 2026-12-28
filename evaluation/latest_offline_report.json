@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-28T21:01:25.263489+00:00",
+  "generated_at": "2026-12-28T23:04:49.733695+00:00",
   "gate_passed": true,
   "business_pass": "22/22",
   "retrieval_hit_at_2": "4/4",
@@ -26,7 +26,7 @@
       "total": 4
     }
   },
-  "median_ms": 2.7,
+  "median_ms": 2.74,
   "cases": [
     {
       "case": "normal",
@@ -47,7 +47,7 @@
         "total_cents": 1980000,
         "order_created": false
       },
-      "latency_ms": 4.0,
+      "latency_ms": 3.91,
       "pass": true
     },
     {
@@ -69,7 +69,7 @@
         "total_cents": 2160000,
         "order_created": false
       },
-      "latency_ms": 2.82,
+      "latency_ms": 2.98,
       "pass": true
     },
     {
@@ -91,7 +91,7 @@
         "total_cents": 1890000,
         "order_created": false
       },
-      "latency_ms": 3.1,
+      "latency_ms": 2.79,
       "pass": true
     },
     {
@@ -113,7 +113,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 1.03,
+      "latency_ms": 0.9,
       "pass": true
     },
     {
@@ -135,7 +135,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 1.35,
+      "latency_ms": 0.93,
       "pass": true
     },
     {
@@ -157,7 +157,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 3.71,
+      "latency_ms": 2.8,
       "pass": true
     },
     {
@@ -179,7 +179,7 @@
         "total_cents": 1980000,
         "order_created": false
       },
-      "latency_ms": 3.21,
+      "latency_ms": 2.64,
       "pass": true
     },
     {
@@ -201,7 +201,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.88,
+      "latency_ms": 2.76,
       "pass": true
     },
     {
@@ -223,7 +223,7 @@
         "total_cents": 1890000,
         "order_created": false
       },
-      "latency_ms": 2.84,
+      "latency_ms": 2.58,
       "pass": true
     },
     {
@@ -245,7 +245,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.71,
+      "latency_ms": 2.7,
       "pass": true
     },
     {
@@ -267,7 +267,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.72,
+      "latency_ms": 2.73,
       "pass": true
     },
     {
@@ -289,7 +289,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.56,
+      "latency_ms": 2.82,
       "pass": true
     },
     {
@@ -311,7 +311,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 0.88,
+      "latency_ms": 1.11,
       "pass": true
     },
     {
@@ -333,7 +333,7 @@
         "total_cents": 400000,
         "order_created": false
       },
-      "latency_ms": 2.57,
+      "latency_ms": 2.74,
       "pass": true
     },
     {
@@ -355,7 +355,7 @@
         "total_cents": 900000,
         "order_created": false
       },
-      "latency_ms": 3.23,
+      "latency_ms": 2.64,
       "pass": true
     },
     {
@@ -377,7 +377,7 @@
         "total_cents": 4500000,
         "order_created": false
       },
-      "latency_ms": 2.45,
+      "latency_ms": 2.54,
       "pass": true
     },
     {
@@ -399,7 +399,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 3.13,
+      "latency_ms": 2.75,
       "pass": true
     },
     {
@@ -421,7 +421,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.68,
+      "latency_ms": 2.98,
       "pass": true
     },
     {
@@ -443,7 +443,7 @@
         "total_cents": 440000,
         "order_created": false
       },
-      "latency_ms": 2.52,
+      "latency_ms": 2.79,
       "pass": true
     },
     {
@@ -465,7 +465,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.52,
+      "latency_ms": 2.63,
       "pass": true
     },
     {
@@ -487,7 +487,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.69,
+      "latency_ms": 2.87,
       "pass": true
     },
     {
@@ -509,7 +509,7 @@
         "total_cents": null,
         "order_created": false
       },
-      "latency_ms": 2.48,
+      "latency_ms": 2.65,
       "pass": true
     }
   ],

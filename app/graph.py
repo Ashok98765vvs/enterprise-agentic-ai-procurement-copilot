@@ -1,7 +1,10 @@
-"""LangGraph controlled specialist workflow; tool calls are deterministic and RBAC-gated.
+"""LangGraph controlled specialist workflow with Zero-Trust SecurityContext.
 
-The LLM is optional and never decides money, policy, authorization, or approval.
-No purchase order creation tool exists anywhere in the workflow.
+- Immutable SecurityContext is propagated via ContextVar (never inside JSON state).
+- Every sensitive tool invocation checks scopes via execute_tool() with agent_name.
+- Chained tool calls cannot expand permissions beyond the originating user's scopes.
+- The LLM is optional and never decides money, policy, authorization, or approval.
+- No purchase order creation tool exists anywhere in the workflow.
 """
 from contextvars import ContextVar
 from typing import TypedDict
@@ -13,25 +16,25 @@ from app.auth import UserPrincipal, system_principal
 from app.logging_utils import current_correlation_id
 from app.rag import retrieve
 from app.security import assert_exact_integer_cents, assert_no_auto_purchase_order
+from app.security_context import SecurityContext, from_principal
 from app.tools import execute_tool
 
 REQUIRED_POLICY_IDS = {"PROC-01", "PROC-02", "PROC-03"}
 
-# Keep non-serializable principal outside LangGraph state so output stays JSON-safe.
-_active_principal: ContextVar[UserPrincipal | None] = ContextVar(
-    "active_principal", default=None
-)
-_active_correlation_id: ContextVar[str | None] = ContextVar(
-    "active_correlation_id", default=None
+_active_context: ContextVar[SecurityContext | None] = ContextVar(
+    "active_security_context", default=None
 )
 
 
-def _current_principal() -> UserPrincipal:
-    return _active_principal.get() or system_principal("workflow")
-
-
-def _current_cid() -> str:
-    return _active_correlation_id.get() or current_correlation_id()
+def _current_context() -> SecurityContext:
+    ctx = _active_context.get()
+    if ctx is not None:
+        return ctx
+    return from_principal(
+        system_principal("workflow"),
+        request_id=current_correlation_id(),
+        auth_method="system_eval",
+    )
 
 
 class State(TypedDict, total=False):
@@ -51,23 +54,27 @@ class State(TypedDict, total=False):
 
 @tool
 def inventory_tool(sku: str) -> dict | None:
-    """Return synthetic inventory by exact SKU using RBAC-enforced tool layer."""
+    """Return synthetic inventory by exact SKU using Zero-Trust tool layer."""
+    ctx = _current_context()
     return execute_tool(
         "inventory_lookup",
         {"sku": sku},
-        _current_principal(),
-        correlation_id=_current_cid(),
+        ctx,
+        correlation_id=ctx.request_id,
+        agent_name="inventory_agent",
     )
 
 
 @tool
 def supplier_tool(sku: str) -> list:
-    """Return synthetic supplier offers by SKU using RBAC-enforced tool layer."""
+    """Return synthetic supplier offers by SKU using Zero-Trust tool layer."""
+    ctx = _current_context()
     return execute_tool(
         "supplier_lookup",
         {"sku": sku},
-        _current_principal(),
-        correlation_id=_current_cid(),
+        ctx,
+        correlation_id=ctx.request_id,
+        agent_name="supplier_agent",
     )
 
 
@@ -135,26 +142,38 @@ def finance_agent(s: State) -> dict:
 
 
 def policy_agent(s: State) -> dict:
-    principal = _current_principal()
-    cid = _current_cid()
+    ctx = _current_context()
     # Record authorized policy lookup through the audited tool layer.
-    execute_tool("policy_lookup", {}, principal, correlation_id=cid)
+    execute_tool(
+        "policy_lookup",
+        {},
+        ctx,
+        correlation_id=ctx.request_id,
+        agent_name="policy_agent",
+    )
     sources = retrieve(
         "procurement purchase approved suppliers budget human approval inventory shortage",
         4,
-        principal=principal,
+        principal=ctx.to_principal(),
     )
     return step(s, "policy_retrieval", citations=sources)
 
 
 def validate(s: State) -> dict:
+    ctx = _current_context()
     r = s["request"]
     choice = s.get("recommendation")
     citations = s.get("citations", [])
     ids = {d["id"] for d in citations}
-    # Confirm retrieved citations match authoritative SQL records visible to caller.
     authoritative_ids = {
-        p["id"] for p in execute_tool("policy_lookup", {}, _current_principal(), correlation_id=_current_cid())
+        p["id"]
+        for p in execute_tool(
+            "policy_lookup",
+            {},
+            ctx,
+            correlation_id=ctx.request_id,
+            agent_name="validation_agent",
+        )
     }
     citations_grounded = ids <= authoritative_ids
 
@@ -229,27 +248,34 @@ workflow = builder.compile()
 def run(
     request,
     *,
+    security_context: SecurityContext | None = None,
     principal: UserPrincipal | None = None,
     correlation_id: str | None = None,
 ) -> dict:
-    resolved_principal = principal or system_principal("workflow")
-    resolved_cid = correlation_id or current_correlation_id()
-    p_tok = _active_principal.set(resolved_principal)
-    c_tok = _active_correlation_id.set(resolved_cid)
+    if security_context is not None:
+        ctx = security_context
+    else:
+        resolved_principal = principal or system_principal("workflow")
+        resolved_cid = correlation_id or current_correlation_id()
+        ctx = from_principal(
+            resolved_principal,
+            request_id=resolved_cid,
+            auth_method="system_eval" if principal is None else "api_key",
+        )
+    tok = _active_context.set(ctx)
     try:
         result = workflow.invoke(
             {
                 "request": request.model_dump(),
                 "trace": [],
                 "order_created": False,
-                "correlation_id": resolved_cid,
+                "correlation_id": ctx.request_id,
             },
             config={"recursion_limit": 12},
         )
         result["order_created"] = False
-        result["correlation_id"] = resolved_cid
+        result["correlation_id"] = ctx.request_id
         assert_no_auto_purchase_order(result)
         return result
     finally:
-        _active_principal.reset(p_tok)
-        _active_correlation_id.reset(c_tok)
+        _active_context.reset(tok)
